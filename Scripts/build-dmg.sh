@@ -23,6 +23,8 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/Strata"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp "$ROOT_DIR/Resources/AppIcon.png" "$APP_BUNDLE/Contents/Resources/AppIcon.png"
 cp "$ROOT_DIR/Resources/AppIcon.svg" "$APP_BUNDLE/Contents/Resources/AppIcon.svg"
 
 # Bundle Wine + DXMT + DXVK directly inside Strata.app so the DMG is completely self-contained

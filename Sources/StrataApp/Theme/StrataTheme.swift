@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 extension Color {
     init(hex: String) {
@@ -58,13 +59,22 @@ struct StrataLogoMark: View {
     var size: CGFloat = 24
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .fill(StrataTheme.primaryGradient)
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let nsImage = NSImage(contentsOf: iconURL) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
                 .frame(width: size, height: size)
-            Image(systemName: "square.3.layers.3d.down.right")
-                .font(.system(size: size * 0.54, weight: .semibold))
-                .foregroundStyle(.white)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .fill(StrataTheme.primaryGradient)
+                    .frame(width: size, height: size)
+                Image(systemName: "square.3.layers.3d.down.right")
+                    .font(.system(size: size * 0.54, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
         }
     }
 }
