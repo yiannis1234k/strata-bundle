@@ -30,6 +30,19 @@ public actor SteamInstaller {
         try StrataPaths.ensureBaseDirectoriesExist()
 
         onStage?(.preparingBottle, 0.1)
+        let cachedInstaller = StrataPaths.downloadsDirectory.appendingPathComponent("SteamSetup.exe")
+
+        // Overlap downloading SteamSetup.exe with creating/preparing the Wine container
+        async let downloadTask: Void = {
+            if !FileManager.default.fileExists(atPath: cachedInstaller.path) {
+                onLog?("Fast-downloading SteamSetup.exe...\n")
+                try await FastDownloader.shared.download(from: Self.officialSteamSetupURL, to: cachedInstaller, streams: 6)
+                onLog?("Downloaded SteamSetup.exe.\n")
+            } else {
+                onLog?("Using cached SteamSetup.exe.\n")
+            }
+        }()
+
         let existing = try await bottleManager.loadAllBottles()
         let bottle: Bottle
         if let found = existing.first(where: { $0.name.caseInsensitiveCompare(bottleName) == .orderedSame }) {
@@ -44,23 +57,8 @@ public actor SteamInstaller {
             )
         }
 
-        // Download official SteamSetup.exe directly from Valve's public CDN
-        onStage?(.downloadingInstaller, 0.3)
-        let cachedInstaller = StrataPaths.downloadsDirectory.appendingPathComponent("SteamSetup.exe")
-        if !FileManager.default.fileExists(atPath: cachedInstaller.path) {
-            onLog?("Downloading SteamSetup.exe...\n")
-            let (tempURL, response) = try await URLSession.shared.download(from: Self.officialSteamSetupURL)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                throw URLError(.badServerResponse)
-            }
-            if FileManager.default.fileExists(atPath: cachedInstaller.path) {
-                try FileManager.default.removeItem(at: cachedInstaller)
-            }
-            try FileManager.default.moveItem(at: tempURL, to: cachedInstaller)
-            onLog?("Downloaded SteamSetup.exe.\n")
-        } else {
-            onLog?("Using cached SteamSetup.exe.\n")
-        }
+        onStage?(.downloadingInstaller, 0.4)
+        try await downloadTask
 
         // Run SteamSetup.exe inside the container
         onStage?(.runningSetup, 0.6)

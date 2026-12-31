@@ -78,6 +78,8 @@ struct RootContentView: View {
                         PerformanceView(store: store)
                     case .pass:
                         LicenseView(store: store)
+                    case .devStudio:
+                        DevStudioView(store: store)
                     case .settings:
                         SettingsView(store: store)
                     }

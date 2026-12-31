@@ -141,7 +141,7 @@ public actor RuntimeManager {
         return status
     }
 
-    private static func containsDLL(_ filename: String, in directory: URL) -> Bool {
+    public nonisolated static func containsDLL(_ filename: String, in directory: URL) -> Bool {
         let fm = FileManager.default
         guard fm.fileExists(atPath: directory.path) else { return false }
         let directPaths = [
@@ -161,7 +161,7 @@ public actor RuntimeManager {
         return false
     }
 
-    /// One-click in-app setup: installs Rosetta 2, Wine, DXMT, and DXVK automatically without Terminal.
+    /// One-click in-app setup: installs Rosetta 2, Wine, DXMT, and DXVK automatically using parallel multi-stream downloads.
     public func bootstrapFullRuntime(
         onProgress: (@Sendable (String, Double) -> Void)? = nil,
         onLog: (@Sendable (String) -> Void)? = nil
@@ -178,40 +178,45 @@ public actor RuntimeManager {
             onLog?("[OK] Rosetta 2 is already installed.\n")
         }
 
-        // 2. Open-source Wine Engine (self-contained macOS tarball from Gcenx macOS Wine builds)
-        if status.wineBinaryURL == nil {
-            onProgress?("Downloading Strata Wine Engine...", 0.35)
-            try await installWineRuntime(onLog: onLog)
-        } else {
-            onLog?("[OK] Wine Engine is ready.\n")
-        }
+        // 2. Download Wine, DXMT, and DXVK concurrently using FastDownloader (6 parallel streams per archive)
+        let needWine = status.wineBinaryURL == nil
+        let needDXMT = !status.isDXMTInstalled
+        let needDXVK = !status.isDXVKInstalled
 
-        // 3. DXMT (DirectX 11 -> Metal native)
-        if !status.isDXMTInstalled {
-            onProgress?("Downloading DXMT (DirectX 11 → Metal)...", 0.68)
-            try await installGitHubTarball(
-                repo: "3Shain/dxmt",
-                assetMatcher: { $0.hasSuffix(".tar.gz") },
-                destination: StrataPaths.dxmtDirectory,
-                componentName: "DXMT",
-                onLog: onLog
-            )
+        if needWine || needDXMT || needDXVK {
+            onProgress?("Downloading Strata Engine components in parallel...", 0.35)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                if needWine {
+                    group.addTask {
+                        try await self.installWineRuntime(onLog: onLog)
+                    }
+                }
+                if needDXMT {
+                    group.addTask {
+                        try await self.installGitHubTarball(
+                            repo: "3Shain/dxmt",
+                            assetMatcher: { $0.hasSuffix(".tar.gz") },
+                            destination: StrataPaths.dxmtDirectory,
+                            componentName: "DXMT",
+                            onLog: onLog
+                        )
+                    }
+                }
+                if needDXVK {
+                    group.addTask {
+                        try await self.installGitHubTarball(
+                            repo: "doitsujin/dxvk",
+                            assetMatcher: { $0.contains("dxvk-") && $0.hasSuffix(".tar.gz") },
+                            destination: StrataPaths.dxvkDirectory,
+                            componentName: "DXVK",
+                            onLog: onLog
+                        )
+                    }
+                }
+                try await group.waitForAll()
+            }
         } else {
-            onLog?("[OK] DXMT Metal Layer is ready.\n")
-        }
-
-        // 4. DXVK (DirectX 9/10/11 -> Vulkan/MoltenVK)
-        if !status.isDXVKInstalled {
-            onProgress?("Downloading DXVK...", 0.88)
-            try await installGitHubTarball(
-                repo: "doitsujin/dxvk",
-                assetMatcher: { $0.contains("dxvk-") && $0.hasSuffix(".tar.gz") },
-                destination: StrataPaths.dxvkDirectory,
-                componentName: "DXVK",
-                onLog: onLog
-            )
-        } else {
-            onLog?("[OK] DXVK is ready.\n")
+            onLog?("[OK] Wine, DXMT, and DXVK are already installed.\n")
         }
 
         onProgress?("Strata Engine Ready", 1.0)
@@ -235,7 +240,7 @@ public actor RuntimeManager {
         }
     }
 
-    /// Downloads a self-contained macOS Wine runtime archive (no Homebrew required).
+    /// Downloads a self-contained macOS Wine runtime archive (no Homebrew required) using multi-stream FastDownloader.
     private func installWineRuntime(onLog: (@Sendable (String) -> Void)? = nil) async throws {
         let fm = FileManager.default
 
@@ -250,7 +255,6 @@ public actor RuntimeManager {
             return
         }
 
-        // Direct self-contained download from Gcenx's official macOS Wine releases (LGPL)
         onLog?("Fetching latest macOS Wine runtime release...\n")
         let release = try await fetchLatestGitHubRelease(repo: "Gcenx/macOS_Wine_builds")
         guard let asset = release.assets.first(where: {
@@ -260,11 +264,11 @@ public actor RuntimeManager {
             throw RuntimeError.downloadFailed("Wine Engine")
         }
 
-        onLog?("Downloading \(asset.name)...\n")
-        let (tempArchive, response) = try await URLSession.shared.download(from: downloadURL)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw RuntimeError.downloadFailed("Wine Engine")
-        }
+        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent(asset.name)
+        defer { try? fm.removeItem(at: archiveDest) }
+
+        onLog?("Fast-downloading \(asset.name) (multi-stream)...\n")
+        try await FastDownloader.shared.download(from: downloadURL, to: archiveDest, streams: 6)
 
         let stagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-extract-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
@@ -273,21 +277,19 @@ public actor RuntimeManager {
         onLog?("Extracting Wine runtime...\n")
         let tarResult = try await runner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
-            arguments: ["-xf", tempArchive.path, "-C", stagingDir.path],
+            arguments: ["-xf", archiveDest.path, "-C", stagingDir.path],
             onOutput: onLog
         )
         guard tarResult.succeeded else {
             throw RuntimeError.downloadFailed("Wine extraction")
         }
 
-        // Locate the extracted `wine` directory containing `bin/wine` or `bin/wine64`
         let wineRoot = findWineRoot(inside: stagingDir) ?? stagingDir
         if fm.fileExists(atPath: StrataPaths.wineDirectory.path) {
             try fm.removeItem(at: StrataPaths.wineDirectory)
         }
         try fm.moveItem(at: wineRoot, to: StrataPaths.wineDirectory)
 
-        // Strip macOS Gatekeeper quarantine flag so Wine executes cleanly
         _ = try? await runner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/xattr"),
             arguments: ["-dr", "com.apple.quarantine", StrataPaths.wineDirectory.path]
@@ -309,11 +311,11 @@ public actor RuntimeManager {
             throw RuntimeError.downloadFailed(componentName)
         }
 
-        onLog?("Downloading \(asset.name)...\n")
-        let (tempArchive, response) = try await URLSession.shared.download(from: downloadURL)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw RuntimeError.downloadFailed(componentName)
-        }
+        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("\(componentName)-\(UUID().uuidString).tar.gz")
+        defer { try? fm.removeItem(at: archiveDest) }
+
+        onLog?("Fast-downloading \(asset.name)...\n")
+        try await FastDownloader.shared.download(from: downloadURL, to: archiveDest, streams: 6)
 
         if fm.fileExists(atPath: destination.path) {
             try fm.removeItem(at: destination)
@@ -322,7 +324,7 @@ public actor RuntimeManager {
 
         let tarResult = try await runner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
-            arguments: ["-xzf", tempArchive.path, "-C", destination.path, "--strip-components=1"],
+            arguments: ["-xzf", archiveDest.path, "-C", destination.path, "--strip-components=1"],
             onOutput: onLog
         )
         guard tarResult.succeeded else {
@@ -336,11 +338,8 @@ public actor RuntimeManager {
             throw RuntimeError.downloadFailed(repo)
         }
         var request = URLRequest(url: url)
-        request.setValue("Strata-macOS/1.0", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw RuntimeError.downloadFailed(repo)
-        }
+        request.setValue("Strata-macOS/1.6", forHTTPHeaderField: "User-Agent")
+        let (data, _) = try await FastDownloader.shared.data(for: request)
         return try JSONDecoder().decode(GitHubRelease.self, from: data)
     }
 

@@ -3,48 +3,74 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Strata Dev Studio — Coupons &amp; License Manager</title>
+  <title>Strata Dev Studio — Dev Passes, Coupons &amp; License Manager</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     :root {
       --background: #08090b; --card: #12151b; --border: rgba(255,255,255,0.1);
       --foreground: #f3f5f8; --muted-foreground: #94a3b8;
       --primary: #0a84ff; --primary-foreground: #ffffff;
-      --accent: rgba(255,255,255,0.06); --link: #38bdf8;
+      --purple: #8b5cf6; --accent: rgba(255,255,255,0.06); --link: #38bdf8;
       --success: #30d158; --warning: #f59e0b; --error: #ef4444;
     }
     .tab-active { background: var(--primary); color: var(--primary-foreground); }
     .subtle-pill { background: color-mix(in srgb, var(--foreground) 7%, transparent); }
-    .strata-grad { background: linear-gradient(135deg, #0a84ff 0%, #2563eb 100%); }
+    .strata-grad { background: linear-gradient(135deg, #0a84ff 0%, #7c3aed 100%); }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0 min-h-screen">
   <div class="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
-    <!-- Top Header -->
+    <!-- Top Header + Active Dev Pass Account Switcher -->
     <header class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border)]">
       <div class="flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl strata-grad flex items-center justify-center text-white font-bold text-base shadow">S</div>
         <div>
-          <h1 class="text-xl font-semibold tracking-tight leading-none">Strata Dev Studio</h1>
-          <p class="text-xs text-[var(--muted-foreground)] mt-1">Create any coupon type, test live checkout redemptions, and mint Strata Pass keys</p>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xl font-semibold tracking-tight leading-none">Strata Dev Studio</h1>
+            <span id="role-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-400/30">
+              Dev Pass · Issuer
+            </span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-1">Accounts with a Dev Pass can give Dev Passes, create any coupon type, and mint keys</p>
         </div>
       </div>
+
       <div class="flex items-center gap-2 flex-wrap">
-        <button onclick="exportCouponsJSON()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--accent)] text-xs font-medium cursor-pointer">
+        <select id="active-account" onchange="switchAccount()" class="px-3 py-2 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-medium">
+          <option value="founder">Founder Dev Pass (Can Give Dev Passes &amp; Coupons)</option>
+          <option value="partner">Partner Dev Pass (Can Give Dev Passes &amp; Coupons)</option>
+          <option value="standard_dev">Standard Dev Pass (No Issuer Permission)</option>
+          <option value="regular">Regular Strata Pass User (No Dev Studio)</option>
+        </select>
+        <button onclick="exportAllJSON()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--accent)] text-xs font-medium cursor-pointer">
           Export JSON
         </button>
-        <button onclick="openBulkMintModal()" class="px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer">
-          + Mint License Keys
+        <button id="btn-give-devpass" onclick="openDevPassModal()" class="px-3.5 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold cursor-pointer">
+          + Give Dev Pass
+        </button>
+        <button id="btn-mint-keys" onclick="openBulkMintModal()" class="px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer">
+          + Mint Keys
         </button>
       </div>
     </header>
+
+    <!-- Permission Lock Banner (shown when signed in as Standard Dev / Regular user) -->
+    <div id="permission-banner" class="hidden p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 flex items-center justify-between gap-4">
+      <div>
+        <div id="permission-title" class="text-sm font-semibold text-amber-300">Issuer Permission Required</div>
+        <div id="permission-desc" class="text-xs text-[var(--muted-foreground)] mt-0.5">Only accounts holding a Dev Pass with Issuer permission can give Dev Passes or create coupons.</div>
+      </div>
+      <button onclick="document.getElementById('active-account').value='founder'; switchAccount();" class="px-3 py-1.5 rounded-lg bg-amber-500 text-black text-xs font-semibold cursor-pointer shrink-0">
+        Switch to Founder Dev Pass
+      </button>
+    </div>
 
     <!-- Live KPI Row -->
     <section class="grid grid-cols-2 md:grid-cols-4 gap-3" id="kpi-row"></section>
 
     <!-- Main 2-Column Workspace -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      <!-- Left: Create Coupon Builder -->
+      <!-- Left: Create Coupon Builder + Live Redemption Tester -->
       <section class="lg:col-span-5 p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
         <div class="flex items-center justify-between">
           <h2 class="text-base font-semibold">Create New Coupon</h2>
@@ -54,7 +80,7 @@
         <form id="coupon-form" onsubmit="createCoupon(event)" class="space-y-3.5">
           <div>
             <label class="block text-xs text-[var(--muted-foreground)] mb-1">Coupon Code</label>
-            <input id="c-code" type="text" required placeholder="e.g. LAUNCH50, VIPFREE, GREECE2026" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm font-mono uppercase" />
+            <input id="c-code" type="text" required placeholder="e.g. NEWYEAR2027, VIPFREE, DEVPASS-TEAM" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm font-mono uppercase" />
           </div>
 
           <div>
@@ -66,7 +92,15 @@
               <option value="lifetime">100% Free Lifetime Pass (Forever)</option>
               <option value="trial">Extended Free Trial (+Extra Days)</option>
               <option value="seats">Bonus Mac Seats (Team / Family Pack)</option>
+              <option value="devpass">Dev Pass Grant (Unlocks Dev Studio + Giving Passes)</option>
             </select>
+          </div>
+
+          <div id="devpass-delegation-wrap" class="hidden p-3 rounded-xl bg-purple-500/10 border border-purple-400/25">
+            <label class="flex items-center gap-2.5 text-xs cursor-pointer">
+              <input id="c-delegation" type="checkbox" checked class="accent-purple-500" />
+              <span>Allow accounts who redeem this coupon to <strong>also give Dev Passes &amp; coupons</strong></span>
+            </label>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -87,27 +121,26 @@
             </div>
             <div>
               <label class="block text-xs text-[var(--muted-foreground)] mb-1">Label / Recipient</label>
-              <input id="c-note" type="text" placeholder="e.g. Launch promo, Creator" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs" />
+              <input id="c-note" type="text" placeholder="e.g. New Year promo, Tester" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs" />
             </div>
           </div>
 
-          <!-- Live Price Preview -->
           <div class="p-3 rounded-xl subtle-pill flex items-center justify-between text-xs">
-            <span class="text-[var(--muted-foreground)]">Customer pays:</span>
-            <span id="c-preview-price" class="font-semibold font-mono text-sm" style="color:var(--success)">€7.50 / year</span>
+            <span class="text-[var(--muted-foreground)]">Reward preview:</span>
+            <span id="c-preview-price" class="font-semibold font-mono text-sm" style="color:var(--success)">50% OFF → €7.50/yr</span>
           </div>
 
-          <button type="submit" class="w-full py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer">
+          <button id="btn-create-coupon" type="submit" class="w-full py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer">
             Create &amp; Activate Coupon
           </button>
         </form>
 
-        <!-- Live Coupon Redemption Tester -->
+        <!-- Live Checkout & Dev Pass Redemption Tester -->
         <div class="pt-4 border-t border-[var(--border)] space-y-2.5">
-          <div class="text-xs font-semibold">Live Checkout Redemption Tester</div>
+          <div class="text-xs font-semibold">Live Coupon &amp; Dev Pass Tester</div>
           <div class="flex gap-2">
-            <input id="test-code" type="text" placeholder="Enter coupon code to test..." class="flex-1 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-mono uppercase" />
-            <button type="button" onclick="redeemTestCoupon()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--accent)] text-xs font-medium cursor-pointer">
+            <input id="test-code" type="text" placeholder="Enter coupon or STRATA-DEVP-... key" class="flex-1 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-mono uppercase" />
+            <button type="button" onclick="redeemTestCode()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] hover:bg-[var(--accent)] text-xs font-medium cursor-pointer">
               Redeem
             </button>
           </div>
@@ -115,14 +148,15 @@
         </div>
       </section>
 
-      <!-- Right: Active Coupons & Minted Keys Tabs -->
+      <!-- Right: Coupons, Issued Dev Passes & Minted Keys Tabs -->
       <section class="lg:col-span-7 p-5 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex gap-1.5 p-1 rounded-lg subtle-pill text-xs">
             <button id="tab-coupons" onclick="switchRightTab('coupons')" class="px-3 py-1.5 rounded-md font-medium cursor-pointer tab-active">Coupons</button>
-            <button id="tab-keys" onclick="switchRightTab('keys')" class="px-3 py-1.5 rounded-md font-medium cursor-pointer">Minted License Keys</button>
+            <button id="tab-devpasses" onclick="switchRightTab('devpasses')" class="px-3 py-1.5 rounded-md font-medium cursor-pointer">Dev Passes</button>
+            <button id="tab-keys" onclick="switchRightTab('keys')" class="px-3 py-1.5 rounded-md font-medium cursor-pointer">Minted Keys</button>
           </div>
-          <input id="search-input" oninput="renderRightPanel()" placeholder="Filter codes or notes..." class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs w-48" />
+          <input id="search-input" oninput="renderRightPanel()" placeholder="Filter codes, emails or notes..." class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs w-52" />
         </div>
 
         <div id="right-panel" class="space-y-2.5"></div>
@@ -130,8 +164,46 @@
     </div>
   </div>
 
+  <!-- Give Dev Pass Modal -->
+  <div id="devpass-modal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-semibold">Give a Strata Dev Pass</h3>
+        <button onclick="closeDevPassModal()" class="text-xs text-[var(--muted-foreground)] cursor-pointer">Close</button>
+      </div>
+      <div class="space-y-3">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-[var(--muted-foreground)] mb-1">Recipient Name</label>
+            <input id="dp-name" type="text" placeholder="e.g. Nikos" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-[var(--muted-foreground)] mb-1">Mac Seats</label>
+            <input id="dp-seats" type="number" min="1" max="50" value="5" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm font-mono" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs text-[var(--muted-foreground)] mb-1">Recipient Email</label>
+          <input id="dp-email" type="email" placeholder="nikos@example.com" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-[var(--muted-foreground)] mb-1">Note</label>
+          <input id="dp-note" type="text" placeholder="e.g. Co-founder, Beta tester, QA" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm" />
+        </div>
+        <label class="flex items-center gap-2.5 p-3 rounded-xl bg-purple-500/10 border border-purple-400/25 text-xs cursor-pointer">
+          <input id="dp-can-issue" type="checkbox" checked class="accent-purple-500" />
+          <span>Allow this Dev Pass account to <strong>give Dev Passes &amp; create coupons</strong></span>
+        </label>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeDevPassModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs cursor-pointer">Cancel</button>
+        <button onclick="issueDevPass()" class="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold cursor-pointer">Mint &amp; Copy Dev Pass</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Bulk Key Mint Modal -->
-  <div id="mint-modal" class="hidden fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+  <div id="mint-modal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
     <div class="w-full max-w-md rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-semibold">Mint Strata Pass License Keys</h3>
@@ -149,7 +221,7 @@
       </div>
       <div>
         <label class="block text-xs text-[var(--muted-foreground)] mb-1">Plan / Note</label>
-        <input id="m-note" type="text" placeholder="e.g. Friends VIP, Press Review, Lifetime" value="VIP Annual Pass" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm" />
+        <input id="m-note" type="text" placeholder="e.g. Friends VIP, Press Review" value="VIP Annual Pass" class="w-full px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-sm" />
       </div>
       <div class="flex justify-end gap-2">
         <button onclick="closeBulkMintModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs cursor-pointer">Cancel</button>
@@ -164,17 +236,32 @@
   <script>
     const BASE_PRICE_EUR = 15;
     const STORAGE_COUPONS = 'strata_dev_coupons_v1';
+    const STORAGE_DEVPASSES = 'strata_dev_passes_v1';
     const STORAGE_KEYS = 'strata_dev_keys_v1';
 
+    const ACCOUNTS = {
+      founder: { email: 'founder@strata.app', label: 'Dev Pass · Founder', canIssue: true, isDev: true },
+      partner: { email: 'partner@strata.app', label: 'Dev Pass · Issuer', canIssue: true, isDev: true },
+      standard_dev: { email: 'tester@strata.app', label: 'Dev Pass · Standard', canIssue: false, isDev: true },
+      regular: { email: 'user@example.com', label: 'Regular User', canIssue: false, isDev: false }
+    };
+
     const DEFAULT_COUPONS = [
-      { id: 'cp-1', code: 'LAUNCH50', type: 'percent', value: 50, maxUses: 100, uses: 14, expiry: '', note: 'Launch Week 50% Off', active: true },
-      { id: 'cp-2', code: 'VIPFREE', type: 'free_year', value: 100, maxUses: 10, uses: 2, expiry: '', note: 'Friends & Family Free Pass', active: true },
-      { id: 'cp-3', code: 'FOUNDERLIFE', type: 'lifetime', value: 100, maxUses: 5, uses: 1, expiry: '', note: 'Lifetime Founder Seat', active: true },
+      { id: 'cp-0', code: 'DEVPASS-FOUNDER', type: 'devpass', value: 100, maxUses: 50, uses: 1, expiry: '', note: 'Grants Dev Pass + Can Give Dev Passes', delegation: true, active: true },
+      { id: 'cp-1', code: 'NEWYEAR2027', type: 'percent', value: 50, maxUses: 500, uses: 14, expiry: '', note: 'New Year 50% Off Launch Promo', active: true },
+      { id: 'cp-2', code: 'VIPFREE', type: 'free_year', value: 100, maxUses: 100, uses: 2, expiry: '', note: 'Friends & Family Free Pass', active: true },
+      { id: 'cp-3', code: 'FOUNDERLIFE', type: 'lifetime', value: 100, maxUses: 25, uses: 1, expiry: '', note: 'Lifetime Founder Seat', active: true },
       { id: 'cp-4', code: 'TRY30', type: 'trial', value: 30, maxUses: 0, uses: 8, expiry: '', note: '+30 Days Extended Trial', active: true },
       { id: 'cp-5', code: 'SAVE5', type: 'fixed', value: 5, maxUses: 200, uses: 6, expiry: '', note: '€5 Off Annual Pass', active: true }
     ];
 
+    const DEFAULT_DEVPASSES = [
+      { id: 'dp-master', key: 'STRATA-DEVP-MSTR-2026', name: 'Founder Master', email: 'founder@strata.app', seats: 10, canIssue: true, note: 'Master Dev Pass (works in Mac app & Web)', issuedBy: 'system', createdAt: '2026-12-31', revoked: false }
+    ];
+
+    let currentAccountKey = 'founder';
     let coupons = loadJSON(STORAGE_COUPONS, DEFAULT_COUPONS);
+    let devPasses = loadJSON(STORAGE_DEVPASSES, DEFAULT_DEVPASSES);
     let mintedKeys = loadJSON(STORAGE_KEYS, [
       { key: 'STRATA-VIP1-MSER-8GBR', seats: 2, note: 'Founder Mac Key', createdAt: new Date().toISOString().slice(0,10) }
     ]);
@@ -189,8 +276,30 @@
     function saveAll() {
       try {
         localStorage.setItem(STORAGE_COUPONS, JSON.stringify(coupons));
+        localStorage.setItem(STORAGE_DEVPASSES, JSON.stringify(devPasses));
         localStorage.setItem(STORAGE_KEYS, JSON.stringify(mintedKeys));
       } catch {}
+    }
+
+    function activeAccount() { return ACCOUNTS[currentAccountKey]; }
+
+    function switchAccount() {
+      currentAccountKey = document.getElementById('active-account').value;
+      const acc = activeAccount();
+      const badge = document.getElementById('role-badge');
+      badge.textContent = acc.label;
+      badge.className = acc.canIssue
+        ? 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-400/30'
+        : 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/30';
+
+      document.getElementById('permission-banner').classList.toggle('hidden', acc.canIssue);
+      document.getElementById('btn-give-devpass').disabled = !acc.canIssue;
+      document.getElementById('btn-give-devpass').style.opacity = acc.canIssue ? '1' : '0.4';
+      document.getElementById('btn-mint-keys').disabled = !acc.canIssue;
+      document.getElementById('btn-mint-keys').style.opacity = acc.canIssue ? '1' : '0.4';
+      document.getElementById('btn-create-coupon').disabled = !acc.canIssue;
+      document.getElementById('btn-create-coupon').style.opacity = acc.canIssue ? '1' : '0.4';
+      renderRightPanel();
     }
 
     function showToast(msg) {
@@ -198,7 +307,7 @@
       t.textContent = msg;
       t.classList.remove('hidden');
       clearTimeout(window._t);
-      window._t = setTimeout(() => t.classList.add('hidden'), 2600);
+      window._t = setTimeout(() => t.classList.add('hidden'), 2800);
     }
 
     function randSeg(len = 4) {
@@ -209,7 +318,7 @@
     }
 
     function generateRandomCode() {
-      const prefixes = ['STRATA', 'VIP', 'MAC', 'PRO', 'SAVE'];
+      const prefixes = ['STRATA', 'VIP', 'DEVP', 'MAC', 'PRO', 'SAVE'];
       const pre = prefixes[Math.floor(Math.random() * prefixes.length)];
       document.getElementById('c-code').value = `${pre}${randSeg(4)}`;
     }
@@ -221,14 +330,17 @@
       if (c.type === 'lifetime') return `100% FREE · Lifetime (€0 forever)`;
       if (c.type === 'trial') return `+${c.value} Extra Trial Days (${14 + Number(c.value)}d total)`;
       if (c.type === 'seats') return `${c.value} Mac Seats Included (€15/yr)`;
+      if (c.type === 'devpass') return c.delegation ? `Dev Pass + Can Give Dev Passes` : `Dev Pass (Standard)`;
       return '';
     }
 
     function updateTypeFields() {
       const type = document.getElementById('c-type').value;
       const wrap = document.getElementById('val-wrap');
+      const delWrap = document.getElementById('devpass-delegation-wrap');
       const lbl = document.getElementById('c-value-label');
       const inp = document.getElementById('c-value');
+      delWrap.classList.toggle('hidden', type !== 'devpass');
       if (type === 'percent') { wrap.style.display = 'block'; lbl.textContent = 'Discount (%)'; inp.max = 100; inp.value = 50; }
       else if (type === 'fixed') { wrap.style.display = 'block'; lbl.textContent = 'Amount Off (€)'; inp.max = 15; inp.value = 5; }
       else if (type === 'trial') { wrap.style.display = 'block'; lbl.textContent = 'Extra Trial Days'; inp.max = 365; inp.value = 30; }
@@ -240,19 +352,19 @@
     function updatePreview() {
       const type = document.getElementById('c-type').value;
       const value = Number(document.getElementById('c-value').value || 0);
-      document.getElementById('c-preview-price').textContent = describeBenefit({ type, value });
+      const delegation = document.getElementById('c-delegation').checked;
+      document.getElementById('c-preview-price').textContent = describeBenefit({ type, value, delegation });
     }
 
     document.getElementById('c-value').addEventListener('input', updatePreview);
+    document.getElementById('c-delegation').addEventListener('change', updatePreview);
 
     function createCoupon(e) {
       e.preventDefault();
+      if (!activeAccount().canIssue) { showToast('Only Dev Pass Issuer accounts can create coupons.'); return; }
       const code = document.getElementById('c-code').value.trim().toUpperCase().replace(/\s+/g, '');
       if (!code) return;
-      if (coupons.some(c => c.code === code)) {
-        showToast(`Coupon "${code}" already exists.`);
-        return;
-      }
+      if (coupons.some(c => c.code === code)) { showToast(`Coupon "${code}" already exists.`); return; }
       const c = {
         id: 'cp-' + Date.now(),
         code,
@@ -262,6 +374,8 @@
         uses: 0,
         expiry: document.getElementById('c-expiry').value || '',
         note: document.getElementById('c-note').value.trim() || 'Custom Coupon',
+        delegation: document.getElementById('c-delegation').checked,
+        createdBy: activeAccount().email,
         active: true
       };
       coupons.unshift(c);
@@ -269,174 +383,208 @@
       document.getElementById('c-code').value = '';
       document.getElementById('c-note').value = '';
       renderAll();
-      showToast(`Created coupon ${c.code} (${describeBenefit(c)}).`);
+      showToast(`Created coupon ${c.code}`);
+    }
+
+    function openDevPassModal() {
+      if (!activeAccount().canIssue) { showToast('Only Dev Pass Issuer accounts can give Dev Passes.'); return; }
+      document.getElementById('devpass-modal').classList.remove('hidden');
+    }
+    function closeDevPassModal() { document.getElementById('devpass-modal').classList.add('hidden'); }
+
+    function issueDevPass() {
+      if (!activeAccount().canIssue) return;
+      const name = document.getElementById('dp-name').value.trim() || 'Developer';
+      const email = document.getElementById('dp-email').value.trim() || 'dev@strata.app';
+      const seats = Math.max(1, Number(document.getElementById('dp-seats').value || 5));
+      const note = document.getElementById('dp-note').value.trim() || 'Issued Dev Pass';
+      const canIssue = document.getElementById('dp-can-issue').checked;
+      const key = `STRATA-DEVP-${randSeg(4)}-${randSeg(4)}`;
+      devPasses.unshift({
+        id: 'dp-' + Date.now(),
+        key, name, email, seats, canIssue, note,
+        issuedBy: activeAccount().email,
+        createdAt: new Date().toISOString().slice(0, 10),
+        revoked: false
+      });
+      saveAll();
+      copyText(key);
+      document.getElementById('dp-name').value = '';
+      document.getElementById('dp-email').value = '';
+      document.getElementById('dp-note').value = '';
+      closeDevPassModal();
+      switchRightTab('devpasses');
+      renderKPIs();
+      showToast(`Issued Dev Pass ${key} (copied!)`);
+    }
+
+    function toggleRevokeDevPass(id) {
+      if (!activeAccount().canIssue) { showToast('Issuer permission required.'); return; }
+      const p = devPasses.find(x => x.id === id);
+      if (p) { p.revoked = !p.revoked; saveAll(); renderAll(); }
     }
 
     function toggleCoupon(id) {
+      if (!activeAccount().canIssue) { showToast('Issuer permission required.'); return; }
       const c = coupons.find(x => x.id === id);
-      if (!c) return;
-      c.active = !c.active;
-      saveAll();
-      renderAll();
+      if (c) { c.active = !c.active; saveAll(); renderAll(); }
     }
 
     function deleteCoupon(id) {
+      if (!activeAccount().canIssue) { showToast('Issuer permission required.'); return; }
       coupons = coupons.filter(x => x.id !== id);
       saveAll();
       renderAll();
-      showToast('Deleted coupon.');
     }
 
-    function copyText(text, label = 'Copied') {
-      if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
-      showToast(`${label}: ${text}`);
-    }
+    function redeemTestCode() {
+      const input = document.getElementById('test-code').value.trim().toUpperCase();
+      const box = document.getElementById('test-result');
+      box.classList.remove('hidden');
+      if (!input) { box.className = 'p-3 rounded-xl text-xs bg-red-500/15 text-red-300'; box.textContent = 'Enter a coupon or Dev Pass code.'; return; }
 
-    function redeemTestCoupon() {
-      const code = document.getElementById('test-code').value.trim().toUpperCase();
-      const out = document.getElementById('test-result');
-      out.classList.remove('hidden');
-      const c = coupons.find(x => x.code === code);
-      if (!c) {
-        out.style.background = 'color-mix(in srgb, var(--error) 14%, transparent)';
-        out.textContent = `Coupon "${code}" not found.`;
+      const dp = devPasses.find(p => p.key.toUpperCase() === input);
+      if (dp) {
+        if (dp.revoked) { box.className = 'p-3 rounded-xl text-xs bg-red-500/15 text-red-300'; box.textContent = `Dev Pass "${dp.key}" was revoked.`; return; }
+        box.className = 'p-3 rounded-xl text-xs bg-purple-500/15 text-purple-200';
+        box.innerHTML = `<strong>Dev Pass Verified!</strong> ${dp.name} (${dp.email}) · ${dp.seats} Macs · ${dp.canIssue ? 'Can Give Dev Passes & Coupons' : 'Standard Dev Pass'}`;
         return;
       }
-      if (!c.active) {
-        out.style.background = 'color-mix(in srgb, var(--warning) 14%, transparent)';
-        out.textContent = `Coupon "${code}" is currently paused.`;
-        return;
-      }
-      if (c.maxUses > 0 && c.uses >= c.maxUses) {
-        out.style.background = 'color-mix(in srgb, var(--warning) 14%, transparent)';
-        out.textContent = `Coupon "${code}" has reached its redemption limit (${c.maxUses}/${c.maxUses}).`;
-        return;
-      }
-      if (c.expiry && new Date(c.expiry) < new Date()) {
-        out.style.background = 'color-mix(in srgb, var(--error) 14%, transparent)';
-        out.textContent = `Coupon "${code}" expired on ${c.expiry}.`;
-        return;
-      }
+
+      const c = coupons.find(x => x.code === input);
+      if (!c) { box.className = 'p-3 rounded-xl text-xs bg-red-500/15 text-red-300'; box.textContent = `Code "${input}" not found.`; return; }
+      if (!c.active) { box.className = 'p-3 rounded-xl text-xs bg-amber-500/15 text-amber-300'; box.textContent = `Coupon "${c.code}" is paused.`; return; }
+      if (c.maxUses > 0 && c.uses >= c.maxUses) { box.className = 'p-3 rounded-xl text-xs bg-red-500/15 text-red-300'; box.textContent = `Coupon "${c.code}" reached max uses.`; return; }
 
       c.uses += 1;
-      const issuedKey = `STRATA-${randSeg()}-${randSeg()}-${randSeg()}`;
-      mintedKeys.unshift({
-        key: issuedKey,
-        seats: c.type === 'seats' ? c.value : 2,
-        note: `Redeemed via ${c.code} (${describeBenefit(c)})`,
-        createdAt: new Date().toISOString().slice(0, 10)
-      });
       saveAll();
       renderAll();
-
-      out.style.background = 'color-mix(in srgb, var(--success) 14%, transparent)';
-      out.innerHTML = `<strong>Redeemed ${c.code}!</strong> ${describeBenefit(c)}<br/>Issued key: <span class="font-mono font-semibold">${issuedKey}</span>`;
+      const minted = c.type === 'devpass' ? `STRATA-DEVP-${randSeg(4)}-${randSeg(4)}` : `STRATA-${randSeg(4)}-${randSeg(4)}-${randSeg(4)}`;
+      box.className = 'p-3 rounded-xl text-xs bg-emerald-500/15 text-emerald-300';
+      box.innerHTML = `<strong>Applied ${c.code}!</strong> ${describeBenefit(c)}<br/><span class="font-mono text-[11px] opacity-90">Key: ${minted}</span>`;
     }
 
-    function switchRightTab(tab) {
-      rightTab = tab;
-      document.getElementById('tab-coupons').classList.toggle('tab-active', tab === 'coupons');
-      document.getElementById('tab-keys').classList.toggle('tab-active', tab === 'keys');
-      renderRightPanel();
+    function openBulkMintModal() {
+      if (!activeAccount().canIssue) { showToast('Issuer permission required.'); return; }
+      document.getElementById('mint-modal').classList.remove('hidden');
     }
-
-    function openBulkMintModal() { document.getElementById('mint-modal').classList.remove('hidden'); }
     function closeBulkMintModal() { document.getElementById('mint-modal').classList.add('hidden'); }
 
     function mintBulkKeys() {
       const qty = Math.min(25, Math.max(1, Number(document.getElementById('m-qty').value || 1)));
       const seats = Math.max(1, Number(document.getElementById('m-seats').value || 2));
-      const note = document.getElementById('m-note').value.trim() || 'Manual Mint';
+      const note = document.getElementById('m-note').value.trim() || 'Minted Pass';
       const today = new Date().toISOString().slice(0, 10);
       for (let i = 0; i < qty; i++) {
-        mintedKeys.unshift({ key: `STRATA-${randSeg()}-${randSeg()}-${randSeg()}`, seats, note, createdAt: today });
+        mintedKeys.unshift({ key: `STRATA-${randSeg(4)}-${randSeg(4)}-${randSeg(4)}`, seats, note, createdAt: today });
       }
       saveAll();
       closeBulkMintModal();
       switchRightTab('keys');
-      renderAll();
+      renderKPIs();
       showToast(`Minted ${qty} Strata Pass key(s).`);
     }
 
-    function exportCouponsJSON() {
-      const payload = JSON.stringify({ exportedAt: new Date().toISOString(), coupons, mintedKeys }, null, 2);
-      const blob = new Blob([payload], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
+    function copyText(txt) {
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+      showToast(`Copied: ${txt}`);
+    }
+
+    function exportAllJSON() {
+      const blob = new Blob([JSON.stringify({ coupons, devPasses, mintedKeys }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
-      a.href = url;
+      a.href = URL.createObjectURL(blob);
       a.download = 'strata-dev-studio-export.json';
       a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showToast('Exported coupons & keys JSON.');
+      showToast('Exported Dev Studio JSON.');
+    }
+
+    function switchRightTab(tab) {
+      rightTab = tab;
+      ['coupons', 'devpasses', 'keys'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('tab-active', t === tab);
+      });
+      renderRightPanel();
     }
 
     function renderKPIs() {
-      const activeCount = coupons.filter(c => c.active).length;
-      const totalUses = coupons.reduce((sum, c) => sum + c.uses, 0);
-      const freeCount = coupons.filter(c => c.type === 'free_year' || c.type === 'lifetime').length;
-      document.getElementById('kpi-row').innerHTML = [
-        ['Active Coupons', activeCount, `${coupons.length} total`],
-        ['Total Redemptions', totalUses, 'Live tracked'],
-        ['VIP / Free Passes', freeCount, '100% off & Lifetime'],
-        ['Minted Keys', mintedKeys.length, 'STRATA-XXXX format']
-      ].map(([label, val, sub]) => `
-        <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]">
-          <div class="text-xs text-[var(--muted-foreground)]">${label}</div>
-          <div class="text-2xl font-bold font-mono mt-1">${val}</div>
-          <div class="text-xs text-[var(--muted-foreground)] mt-0.5">${sub}</div>
+      const activeCoupons = coupons.filter(c => c.active).length;
+      const totalUses = coupons.reduce((sum, c) => sum + (c.uses || 0), 0);
+      const activePasses = devPasses.filter(p => !p.revoked).length;
+      document.getElementById('kpi-row').innerHTML = `
+        <div class="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)]">Active Coupons</div>
+          <div class="text-2xl font-semibold mt-1">${activeCoupons}</div>
         </div>
-      `).join('');
+        <div class="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)]">Active Dev Passes</div>
+          <div class="text-2xl font-semibold mt-1 text-purple-300">${activePasses}</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)]">Total Redemptions</div>
+          <div class="text-2xl font-semibold mt-1">${totalUses}</div>
+        </div>
+        <div class="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-xs text-[var(--muted-foreground)]">Minted Keys</div>
+          <div class="text-2xl font-semibold mt-1">${mintedKeys.length}</div>
+        </div>`;
     }
 
     function renderRightPanel() {
-      const q = document.getElementById('search-input').value.trim().toLowerCase();
-      const panel = document.getElementById('right-panel');
+      const q = (document.getElementById('search-input').value || '').trim().toLowerCase();
+      const box = document.getElementById('right-panel');
 
       if (rightTab === 'coupons') {
-        const list = coupons.filter(c => !q || c.code.toLowerCase().includes(q) || c.note.toLowerCase().includes(q));
-        if (!list.length) {
-          panel.innerHTML = `<div class="p-6 text-center text-xs text-[var(--muted-foreground)]">No coupons match your filter.</div>`;
-          return;
-        }
-        panel.innerHTML = list.map(c => `
+        const list = coupons.filter(c => !q || c.code.toLowerCase().includes(q) || (c.note || '').toLowerCase().includes(q));
+        box.innerHTML = list.map(c => `
           <div class="p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0 space-y-0.5">
+            <div class="space-y-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-mono font-bold text-sm">${c.code}</span>
-                <span class="px-2 py-0.5 rounded-full text-xs subtle-pill font-medium" style="color:${c.active ? 'var(--success)' : 'var(--muted-foreground)'}">${c.active ? 'Active' : 'Paused'}</span>
-                <span class="text-xs font-medium">${describeBenefit(c)}</span>
+                <span class="font-mono font-semibold text-sm">${c.code}</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-medium ${c.type === 'devpass' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'}">${describeBenefit(c)}</span>
+                <span class="text-[11px] font-medium ${c.active ? 'text-emerald-400' : 'text-amber-400'}">${c.active ? 'Active' : 'Paused'}</span>
               </div>
-              <div class="text-xs text-[var(--muted-foreground)]">
-                ${c.note} · Uses: <span class="font-mono">${c.uses}/${c.maxUses === 0 ? '∞' : c.maxUses}</span>${c.expiry ? ` · Exp: ${c.expiry}` : ''}
-              </div>
+              <div class="text-xs text-[var(--muted-foreground)]">${c.note} · Used ${c.uses}/${c.maxUses || '∞'}</div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button onclick="copyText('${c.code}', 'Copied code')" class="px-2.5 py-1 rounded-md border border-[var(--border)] text-xs cursor-pointer">Copy</button>
-              <button onclick="toggleCoupon('${c.id}')" class="px-2.5 py-1 rounded-md border border-[var(--border)] text-xs cursor-pointer">${c.active ? 'Pause' : 'Enable'}</button>
-              <button onclick="deleteCoupon('${c.id}')" class="px-2.5 py-1 rounded-md border border-[var(--border)] text-xs cursor-pointer" style="color:var(--error)">Delete</button>
+            <div class="flex items-center gap-1.5">
+              <button onclick="copyText('${c.code}')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] text-xs cursor-pointer">Copy</button>
+              <button onclick="toggleCoupon('${c.id}')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] text-xs cursor-pointer">${c.active ? 'Pause' : 'Resume'}</button>
+              <button onclick="deleteCoupon('${c.id}')" class="px-2.5 py-1 rounded-lg border border-red-500/30 text-red-400 text-xs cursor-pointer">Delete</button>
             </div>
-          </div>
-        `).join('');
-      } else {
-        const list = mintedKeys.filter(k => !q || k.key.toLowerCase().includes(q) || k.note.toLowerCase().includes(q));
-        panel.innerHTML = list.map(k => `
+          </div>`).join('') || '<div class="text-xs text-[var(--muted-foreground)] py-6 text-center">No matching coupons.</div>';
+      } else if (rightTab === 'devpasses') {
+        const list = devPasses.filter(p => !q || p.key.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || p.email.toLowerCase().includes(q));
+        box.innerHTML = list.map(p => `
           <div class="p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-mono font-semibold text-sm ${p.revoked ? 'line-through opacity-50' : ''}">${p.key}</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-medium ${p.canIssue ? 'bg-purple-500/20 text-purple-300' : 'bg-slate-500/20 text-slate-300'}">${p.canIssue ? 'Can Give Dev Passes' : 'Standard Dev'}</span>
+                ${p.revoked ? '<span class="text-[11px] font-bold text-red-400">REVOKED</span>' : '<span class="text-[11px] font-medium text-emerald-400">Active</span>'}
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)]">${p.name} (${p.email}) · ${p.seats} Macs · ${p.note}</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button onclick="copyText('${p.key}')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] text-xs cursor-pointer">Copy Key</button>
+              <button onclick="toggleRevokeDevPass('${p.id}')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] text-xs cursor-pointer ${p.revoked ? 'text-emerald-400' : 'text-red-400'}">${p.revoked ? 'Restore' : 'Revoke'}</button>
+            </div>
+          </div>`).join('') || '<div class="text-xs text-[var(--muted-foreground)] py-6 text-center">No Dev Passes issued yet.</div>';
+      } else {
+        const list = mintedKeys.filter(k => !q || k.key.toLowerCase().includes(q) || (k.note || '').toLowerCase().includes(q));
+        box.innerHTML = list.map(k => `
+          <div class="p-3.5 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between gap-3">
             <div>
               <div class="font-mono font-semibold text-sm">${k.key}</div>
-              <div class="text-xs text-[var(--muted-foreground)]">${k.note} · ${k.seats} Mac seats · ${k.createdAt}</div>
+              <div class="text-xs text-[var(--muted-foreground)]">${k.note} · ${k.seats} Macs · ${k.createdAt}</div>
             </div>
-            <button onclick="copyText('${k.key}', 'Copied key')" class="px-3 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium cursor-pointer">Copy Key</button>
-          </div>
-        `).join('');
+            <button onclick="copyText('${k.key}')" class="px-2.5 py-1 rounded-lg border border-[var(--border)] text-xs cursor-pointer">Copy</button>
+          </div>`).join('') || '<div class="text-xs text-[var(--muted-foreground)] py-6 text-center">No minted keys.</div>';
       }
     }
 
-    function renderAll() {
-      renderKPIs();
-      renderRightPanel();
-      updatePreview();
-    }
-
+    function renderAll() { renderKPIs(); renderRightPanel(); }
+    updateTypeFields();
+    switchAccount();
     renderAll();
   </script>
 </body>

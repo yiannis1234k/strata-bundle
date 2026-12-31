@@ -53,6 +53,14 @@ public enum StrataPaths {
         appSupportDirectory.appendingPathComponent("trial.json")
     }
 
+    public static var couponsFileURL: URL {
+        appSupportDirectory.appendingPathComponent("coupons.json")
+    }
+
+    public static var devPassesFileURL: URL {
+        appSupportDirectory.appendingPathComponent("dev-passes.json")
+    }
+
     /// Folder where Strata creates native macOS `.app` launcher wrappers so Windows apps show up in Spotlight and the Dock.
     public static var shortcutsDirectory: URL {
         URL(fileURLWithPath: NSHomeDirectory())

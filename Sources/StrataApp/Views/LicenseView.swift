@@ -66,34 +66,46 @@ struct LicenseView: View {
 
                         Divider()
 
-                        Text("Activate License Key")
+                        Text("Activate Key, Dev Pass, or Coupon")
                             .font(.subheadline.weight(.medium))
 
                         TextField("Email address", text: $emailInput)
                             .textFieldStyle(.roundedBorder)
 
-                        TextField("STRATA-XXXX-XXXX-XXXX", text: $keyInput)
+                        TextField("STRATA-DEVP-XXXX-XXXX or COUPON", text: $keyInput)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(.body, design: .monospaced))
 
                         if let note = validationNote {
                             Text(note)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(note.contains("activated") || note.contains("redeemed") ? .green : .orange)
                         }
 
                         HStack {
-                            Button("Verify Key Format") {
-                                if LicenseManager.isValidKeyFormat(keyInput) {
-                                    validationNote = "Valid key format. Connect your LemonSqueezy/Stripe activation server in LicenseManager to exchange for a signed offline token."
-                                } else {
-                                    validationNote = "Expected format: STRATA-XXXX-XXXX-XXXX."
+                            Button("Activate Code") {
+                                Task {
+                                    let emailToUse = emailInput.isEmpty ? (store.currentUser?.email ?? "user@strata.app") : emailInput
+                                    if let err = await store.redeemCode(keyInput, email: emailToUse) {
+                                        validationNote = err
+                                    } else {
+                                        validationNote = store.statusBanner ?? "Code activated!"
+                                        keyInput = ""
+                                    }
                                 }
                             }
                             .buttonStyle(.borderedProminent)
+                            .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            if store.licenseStatus.isDevPass {
+                                Button("Open Dev Studio") {
+                                    store.selectedDestination = .devStudio
+                                }
+                                .buttonStyle(.bordered)
+                            }
                         }
                     }
-                    .frame(width: 310)
+                    .frame(width: 320)
                     .padding(18)
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                 }

@@ -198,6 +198,34 @@ public actor BottleManager {
         let retinaValue = (bottle.preset == .gaming) ? "n" : (bottle.settings.retinaMode ? "y" : "n")
         let winVer = bottle.settings.windowsVersion
 
+        let globalDllOverrides: String
+        switch bottle.settings.graphicsBackend {
+        case .dxmt:
+            globalDllOverrides = """
+            "d3d11"="native,builtin"
+            "d3d10core"="native,builtin"
+            "dxgi"="native,builtin"
+            """
+        case .dxvk:
+            globalDllOverrides = """
+            "d3d9"="native,builtin"
+            "d3d10core"="native,builtin"
+            "d3d11"="native,builtin"
+            "dxgi"="native,builtin"
+            """
+        case .d3dMetalUserSupplied:
+            globalDllOverrides = """
+            "d3d11"="native,builtin"
+            "dxgi"="native,builtin"
+            """
+        case .wineD3D:
+            globalDllOverrides = """
+            "d3d11"="builtin"
+            "d3d10core"="builtin"
+            "dxgi"="builtin"
+            """
+        }
+
         let regContent = """
         Windows Registry Editor Version 5.00
 
@@ -213,6 +241,9 @@ public actor BottleManager {
         "CaptureDisplaysForFullscreen"="N"
         "AllowVerticalSync"="N"
 
+        [HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]
+        \(globalDllOverrides)
+
         [HKEY_CURRENT_USER\\Control Panel\\Desktop]
         "LogPixels"=dword:\(dpiHex)
         "FontSmoothing"="2"
@@ -227,29 +258,35 @@ public actor BottleManager {
         "d3d11"="builtin"
         "dxgi"="builtin"
         "d3d10core"="builtin"
+        "libglesv2"="disabled"
+        "vulkan-1"="disabled"
 
         [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides]
         "d3d11"="builtin"
         "dxgi"="builtin"
         "d3d10core"="builtin"
         "libglesv2"="disabled"
+        "vulkan-1"="disabled"
 
         [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicGamesLauncher.exe\\DllOverrides]
         "d3d11"="builtin"
         "dxgi"="builtin"
         "d3d10core"="builtin"
+        "vulkan-1"="disabled"
 
         [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicWebHelper.exe\\DllOverrides]
         "d3d11"="builtin"
         "dxgi"="builtin"
         "d3d10core"="builtin"
+        "libglesv2"="disabled"
+        "vulkan-1"="disabled"
         """
 
         let tempRegURL = bottle.directoryURL.appendingPathComponent("strata-tuning.reg")
         try regContent.write(to: tempRegURL, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: tempRegURL) }
 
-        onLog?("Applying Windows \(winVer.displayName) & Retina/DPI settings...\n")
+        onLog?("Applying Windows \(winVer.displayName) & anti-black-screen registry tuning...\n")
         let env = buildEnvironment(for: bottle, hardware: hardware, runtime: runtime)
         _ = try await runner.run(
             executableURL: wineBinary,
@@ -273,10 +310,14 @@ public actor BottleManager {
         switch bottle.settings.graphicsBackend {
         case .dxmt:
             let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt")
-            sourceRoot = fm.fileExists(atPath: StrataPaths.dxmtDirectory.path) ? StrataPaths.dxmtDirectory : bundled
+            sourceRoot = RuntimeManager.containsDLL("d3d11.dll", in: StrataPaths.dxmtDirectory)
+                ? StrataPaths.dxmtDirectory
+                : bundled
         case .dxvk:
             let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk")
-            sourceRoot = fm.fileExists(atPath: StrataPaths.dxvkDirectory.path) ? StrataPaths.dxvkDirectory : bundled
+            sourceRoot = RuntimeManager.containsDLL("d3d11.dll", in: StrataPaths.dxvkDirectory)
+                ? StrataPaths.dxvkDirectory
+                : bundled
         case .d3dMetalUserSupplied:
             sourceRoot = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/wine")
         case .wineD3D:
@@ -459,11 +500,19 @@ public actor BottleManager {
 
         let fm = FileManager.default
         let steamRoot = bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam", isDirectory: true)
+        let userLocal = bottle.driveCURL.appendingPathComponent("users/\(NSUserName())/AppData/Local", isDirectory: true)
+        let crossoverLocal = bottle.driveCURL.appendingPathComponent("users/crossover/AppData/Local", isDirectory: true)
         let cacheDirs = [
             steamRoot.appendingPathComponent("appcache/httpcache"),
             steamRoot.appendingPathComponent("config/htmlcache"),
-            bottle.driveCURL.appendingPathComponent("users/crossover/AppData/Local/Steam/htmlcache"),
-            bottle.driveCURL.appendingPathComponent("users/\(NSUserName())/AppData/Local/Steam/htmlcache")
+            steamRoot.appendingPathComponent("cefdata"),
+            crossoverLocal.appendingPathComponent("Steam/htmlcache"),
+            userLocal.appendingPathComponent("Steam/htmlcache"),
+            userLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache"),
+            userLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache_4430"),
+            userLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache_4147"),
+            crossoverLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache"),
+            crossoverLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache_4430")
         ]
         for dir in cacheDirs where fm.fileExists(atPath: dir.path) {
             try? fm.removeItem(at: dir)

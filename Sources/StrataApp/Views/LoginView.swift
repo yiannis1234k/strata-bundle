@@ -130,10 +130,10 @@ struct LoginView: View {
 
                     if activeTab == .licenseKey {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Strata Pass Key")
+                            Text("License Key, Dev Pass, or Coupon")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
-                            TextField("STRATA-XXXX-XXXX-XXXX", text: $licenseKeyInput)
+                            TextField("STRATA-DEVP-XXXX-XXXX or COUPON", text: $licenseKeyInput)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.body, design: .monospaced))
                         }
@@ -201,7 +201,7 @@ struct LoginView: View {
         switch activeTab {
         case .signIn: return "Welcome back"
         case .createAccount: return "Create your Strata ID"
-        case .licenseKey: return "Activate Strata Pass"
+        case .licenseKey: return "Activate Pass or Coupon"
         }
     }
 
@@ -209,7 +209,7 @@ struct LoginView: View {
         switch activeTab {
         case .signIn: return "Sign in to sync your 2-Mac Strata Pass seats."
         case .createAccount: return "Start your 14-day full free trial in seconds."
-        case .licenseKey: return "Offline Ed25519 key activation — works without internet."
+        case .licenseKey: return "Enter a Strata Pass key, Dev Pass, or coupon code."
         }
     }
 
@@ -217,7 +217,7 @@ struct LoginView: View {
         switch activeTab {
         case .signIn: return "Sign In"
         case .createAccount: return "Create Account & Continue"
-        case .licenseKey: return "Verify Key & Enter Strata"
+        case .licenseKey: return "Activate & Enter Strata"
         }
     }
 
@@ -229,23 +229,36 @@ struct LoginView: View {
         }
 
         if activeTab == .licenseKey {
-            guard LicenseManager.isValidKeyFormat(licenseKeyInput) else {
-                validationMessage = "License key must match STRATA-XXXX-XXXX-XXXX."
+            let code = licenseKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !code.isEmpty else {
+                validationMessage = "Enter a Strata Pass key, Dev Pass, or coupon code."
                 return
+            }
+            validationMessage = nil
+            Task {
+                let err = await store.redeemCode(code, email: email)
+                if let err {
+                    validationMessage = err
+                } else {
+                    store.signIn(
+                        email: email,
+                        displayName: nameInput.isEmpty ? nil : nameInput,
+                        isTrialGuest: false
+                    )
+                }
             }
         } else {
             guard passwordInput.count >= 6 else {
                 validationMessage = "Password must be at least 6 characters."
                 return
             }
+            validationMessage = nil
+            store.signIn(
+                email: email,
+                displayName: nameInput.isEmpty ? nil : nameInput,
+                isTrialGuest: false
+            )
         }
-
-        validationMessage = nil
-        store.signIn(
-            email: email,
-            displayName: nameInput.isEmpty ? nil : nameInput,
-            isTrialGuest: false
-        )
     }
 }
 

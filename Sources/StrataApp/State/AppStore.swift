@@ -9,6 +9,7 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
     case bottles = "Containers"
     case performance = "Performance"
     case pass = "Strata Pass"
+    case devStudio = "Dev Studio"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -20,6 +21,7 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
         case .bottles: return "shippingbox.fill"
         case .performance: return "gauge.with.dots.needle.67percent"
         case .pass: return "checkmark.seal.fill"
+        case .devStudio: return "key.viewfinder"
         case .settings: return "gearshape.fill"
         }
     }
@@ -85,20 +87,30 @@ final class AppStore {
     var pendingInstallerURL: URL? = nil
     var showNewBottleSheet: Bool = false
 
-    // Global App Settings
-    var appearance: AppearancePreference = .system
-    var autoReclaimOnQuit: Bool = true
-    var defaultMetalHUD: Bool = false
-    var launchAtLogin: Bool = false
+    // Global App Settings (persisted to UserDefaults)
+    var appearance: AppearancePreference = .system {
+        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "com.strata.appearance") }
+    }
+    var autoReclaimOnQuit: Bool = true {
+        didSet { UserDefaults.standard.set(autoReclaimOnQuit, forKey: "com.strata.autoReclaimOnQuit") }
+    }
+    var defaultMetalHUD: Bool = false {
+        didSet { UserDefaults.standard.set(defaultMetalHUD, forKey: "com.strata.defaultMetalHUD") }
+    }
+    var launchAtLogin: Bool = false {
+        didSet { UserDefaults.standard.set(launchAtLogin, forKey: "com.strata.launchAtLogin") }
+    }
     var runningAppIDs: Set<UUID> = []
 
-    // Engine State
+    // Engine & Licensing State
     var hardware: MacHardwareProfile
     var memory: MemoryTelemetry
     var runtimeStatus: RuntimeStatus?
     var bottles: [Bottle] = []
     var licenseStatus: LicenseStatus = .trial(daysRemaining: 14, expiresAt: Date().addingTimeInterval(14 * 86400))
     var pricing: LocalizedPricing = LocalizedPricing.forCurrentLocale()
+    var coupons: [StrataCoupon] = []
+    var issuedDevPasses: [IssuedDevPass] = []
 
     // Live Activity & Diagnostics
     var activeTask: ActiveTaskState?
@@ -125,6 +137,20 @@ final class AppStore {
         self.licenseManager = LicenseManager()
         self.hardware = HardwareProfiler.detectCurrentMac()
         self.memory = HardwareProfiler.currentMemoryTelemetry()
+
+        if let rawAppearance = UserDefaults.standard.string(forKey: "com.strata.appearance"),
+           let savedAppearance = AppearancePreference(rawValue: rawAppearance) {
+            self.appearance = savedAppearance
+        }
+        if UserDefaults.standard.object(forKey: "com.strata.autoReclaimOnQuit") != nil {
+            self.autoReclaimOnQuit = UserDefaults.standard.bool(forKey: "com.strata.autoReclaimOnQuit")
+        }
+        if UserDefaults.standard.object(forKey: "com.strata.defaultMetalHUD") != nil {
+            self.defaultMetalHUD = UserDefaults.standard.bool(forKey: "com.strata.defaultMetalHUD")
+        }
+        if UserDefaults.standard.object(forKey: "com.strata.launchAtLogin") != nil {
+            self.launchAtLogin = UserDefaults.standard.bool(forKey: "com.strata.launchAtLogin")
+        }
 
         if let data = UserDefaults.standard.data(forKey: Self.sessionDefaultsKey),
            let saved = try? JSONDecoder().decode(UserAccountSession.self, from: data) {
@@ -224,12 +250,93 @@ final class AppStore {
         memory = HardwareProfiler.currentMemoryTelemetry()
         runtimeStatus = await runtimeManager.inspectRuntime(forceRefresh: forceRuntimeCheck)
         licenseStatus = await licenseManager.currentStatus()
+        coupons = await licenseManager.loadCoupons()
+        issuedDevPasses = await licenseManager.loadIssuedDevPasses()
 
         do {
             bottles = try await bottleManager.loadAllBottles()
             if selectedBottleID == nil {
                 selectedBottleID = bottles.first?.id
             }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Licensing, Dev Passes & Coupons
+
+    /// Redeems a Strata Pass key, Dev Pass (`STRATA-DEVP-...`), or coupon code. Returns an error string on failure, or `nil` on success.
+    func redeemCode(_ code: String, email: String? = nil) async -> String? {
+        do {
+            let resolvedEmail = email ?? currentUser?.email ?? "user@strata.app"
+            let result = try await licenseManager.activateKeyOrCoupon(code: code, email: resolvedEmail)
+            licenseStatus = result.status
+            coupons = await licenseManager.loadCoupons()
+            issuedDevPasses = await licenseManager.loadIssuedDevPasses()
+            statusBanner = result.message
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func issueDevPass(
+        toEmail: String,
+        recipientName: String,
+        canIssueDevPasses: Bool,
+        seats: Int,
+        note: String
+    ) async -> IssuedDevPass? {
+        do {
+            let pass = try await licenseManager.issueDevPass(
+                toEmail: toEmail,
+                recipientName: recipientName,
+                canIssueDevPasses: canIssueDevPasses,
+                seatsAllowed: seats,
+                note: note,
+                issuedByEmail: currentUser?.email ?? "dev@strata.app"
+            )
+            issuedDevPasses = await licenseManager.loadIssuedDevPasses()
+            statusBanner = "Issued Dev Pass \(pass.passKey) for \(pass.recipientName) (copied to clipboard)."
+            return pass
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    func revokeDevPass(_ id: UUID) async {
+        do {
+            try await licenseManager.revokeDevPass(id: id)
+            issuedDevPasses = await licenseManager.loadIssuedDevPasses()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func createCoupon(_ coupon: StrataCoupon) async {
+        do {
+            let saved = try await licenseManager.createCoupon(coupon)
+            coupons = await licenseManager.loadCoupons()
+            statusBanner = "Created coupon \(saved.code) (copied to clipboard)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func toggleCoupon(_ id: UUID) async {
+        do {
+            try await licenseManager.toggleCoupon(id: id)
+            coupons = await licenseManager.loadCoupons()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteCoupon(_ id: UUID) async {
+        do {
+            try await licenseManager.deleteCoupon(id: id)
+            coupons = await licenseManager.loadCoupons()
         } catch {
             errorMessage = error.localizedDescription
         }

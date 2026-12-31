@@ -22,7 +22,7 @@ struct SidebarView: View {
             .padding(.top, 14)
             .padding(.bottom, 12)
 
-            List(SidebarDestination.allCases, selection: $store.selectedDestination) { dest in
+            List(visibleDestinations, selection: $store.selectedDestination) { dest in
                 HStack {
                     Label(dest.rawValue, systemImage: dest.icon)
                     Spacer()
@@ -30,6 +30,13 @@ struct SidebarView: View {
                         Text("\(store.allInstalledApps.count)")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
+                    } else if dest == .devStudio {
+                        Text("DEV")
+                            .font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(hex: "#7C3AED").opacity(0.22), in: Capsule())
+                            .foregroundStyle(Color(hex: "#8B5CF6"))
                     }
                 }
                 .tag(dest)
@@ -44,7 +51,7 @@ struct SidebarView: View {
                     Image(systemName: "cpu")
                         .foregroundStyle(.secondary)
                         .font(.caption)
-                    Text("\(store.hardware.totalMemoryGB)GB · \(store.hardware.tier == .compact8GB ? "Compact" : "Balanced")")
+                    Text("\(store.hardware.totalMemoryGB)GB · \(tierShortLabel)")
                         .font(.caption.weight(.medium))
                     Spacer()
                     Circle()
@@ -103,6 +110,23 @@ struct SidebarView: View {
                 }
             }
             .padding(14)
+        }
+    }
+
+    private var visibleDestinations: [SidebarDestination] {
+        SidebarDestination.allCases.filter { dest in
+            if dest == .devStudio {
+                return store.licenseStatus.isDevPass
+            }
+            return true
+        }
+    }
+
+    private var tierShortLabel: String {
+        switch store.hardware.tier {
+        case .compact8GB: return "Compact"
+        case .balanced16GB: return "Balanced"
+        case .workstation24GBPlus: return "Workstation"
         }
     }
 

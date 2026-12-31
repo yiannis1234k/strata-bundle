@@ -1111,7 +1111,7 @@
       </nav>
 
       <div class="nav-actions">
-        <a class="btn btn-ghost btn-sm" href="./downloads/Strata-1.5.0-arm64.dmg" download="Strata-1.5.0-arm64.dmg" onclick="handleDmgDownload(event)">
+        <a class="btn btn-ghost btn-sm" href="./downloads/Strata-1.6.0-arm64.dmg" download="Strata-1.6.0-arm64.dmg" onclick="handleDmgDownload(event)">
           Download .dmg
         </a>
         <button class="btn btn-primary btn-sm" id="nav-subscribe-btn" onclick="openCheckout('annual')">
@@ -1132,14 +1132,14 @@
         </p>
 
         <div class="hero-cta-row">
-          <a class="btn btn-accent" id="hero-dmg-btn" href="./downloads/Strata-1.5.0-arm64.dmg" download="Strata-1.5.0-arm64.dmg" onclick="handleDmgDownload(event)">
+          <a class="btn btn-accent" id="hero-dmg-btn" href="./downloads/Strata-1.6.0-arm64.dmg" download="Strata-1.6.0-arm64.dmg" onclick="handleDmgDownload(event)">
             Download for Mac (.dmg)
           </a>
           <button class="btn btn-ghost" id="hero-subscribe-btn" onclick="openCheckout('annual')">
             Subscribe · <span class="js-price-annual">€15</span>/year
           </button>
         </div>
-        <div class="hero-meta">Strata-1.5.0-arm64.dmg · Includes 14-day free trial · 2 Macs per pass · Every M-Series Mac · Even 8GB RAM</div>
+        <div class="hero-meta">Strata-1.6.0-arm64.dmg · Includes 14-day free trial · 2 Macs per pass · Every M-Series Mac · Even 8GB RAM</div>
 
         <!-- Scroll-scrubbed 3D Hero Window -->
         <div class="hero-stage-wrap">
@@ -1497,13 +1497,13 @@
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span>Strata-1.5.0-arm64.dmg</span>
-              <span style="color:var(--text-muted);">· v1.5.0</span>
+              <span>Strata-1.6.0-arm64.dmg</span>
+              <span style="color:var(--text-muted);">· test v1.6</span>
             </div>
 
             <div style="display:flex; gap:12px; flex-wrap:wrap;">
-              <a class="btn btn-accent" id="section-dmg-btn" href="./downloads/Strata-1.5.0-arm64.dmg" download="Strata-1.5.0-arm64.dmg" onclick="handleDmgDownload(event)">
-                Download Strata-1.5.0-arm64.dmg
+              <a class="btn btn-accent" id="section-dmg-btn" href="./downloads/Strata-1.6.0-arm64.dmg" download="Strata-1.6.0-arm64.dmg" onclick="handleDmgDownload(event)">
+                Download Strata-1.6.0-arm64.dmg
               </a>
               <button class="btn btn-ghost" onclick="openCheckout('annual')">
                 Buy Strata Pass (<span class="js-price-annual">€15</span>/yr)
@@ -1526,7 +1526,7 @@
             <div class="dmg-step">
               <div class="dmg-step-num">1</div>
               <div>
-                <div style="font-size:14px; font-weight:600; margin-bottom:2px;">Open Strata-1.5.0-arm64.dmg</div>
+                <div style="font-size:14px; font-weight:600; margin-bottom:2px;">Open Strata-1.6.0-arm64.dmg</div>
                 <div style="font-size:13px; color:var(--text-secondary);">Double-click the downloaded disk image and drag <strong>Strata.app</strong> into your <strong>Applications</strong> folder.</div>
               </div>
             </div>
@@ -1586,6 +1586,15 @@
             <input id="checkout-email" type="email" required placeholder="you@example.com" />
           </div>
 
+          <div class="field">
+            <label for="checkout-coupon">Coupon or Dev Pass Code (Optional)</label>
+            <div style="display:flex; gap:8px;">
+              <input id="checkout-coupon" type="text" placeholder="e.g. NEWYEAR2027, VIPFREE, STRATA-DEVP-..." style="font-family:monospace; text-transform:uppercase; flex:1;" />
+              <button type="button" class="btn btn-ghost btn-sm" onclick="applyCheckoutCoupon()" style="white-space:nowrap;">Apply</button>
+            </div>
+            <div id="checkout-coupon-msg" style="font-size:12px; margin-top:6px; display:none;"></div>
+          </div>
+
           <div id="card-fields">
             <div class="field">
               <label for="checkout-card">Payment (Demo preview — no real charge)</label>
@@ -1597,7 +1606,7 @@
             Activate Strata Pass · <span class="js-price-annual">€15</span>/year
           </button>
           <p style="font-size:11px; color:var(--text-muted); text-align:center; margin-top:10px;">
-            Interactive checkout preview · Generates an offline Strata key you can test in the Mac app.
+            Interactive checkout · Syncs live with Strata Dev Studio coupons &amp; Dev Passes.
           </p>
         </form>
       </div>
@@ -1614,8 +1623,8 @@
           <button type="button" class="btn btn-primary btn-sm" id="copy-key-btn" onclick="copyLicenseKey()">Copy</button>
         </div>
 
-        <a class="btn btn-accent" style="width:100%;" href="./downloads/Strata-1.5.0-arm64.dmg" download="Strata-1.5.0-arm64.dmg" onclick="handleDmgDownload(event); closeCheckout();">
-          Download Strata-1.5.0-arm64.dmg
+        <a class="btn btn-accent" style="width:100%;" href="./downloads/Strata-1.6.0-arm64.dmg" download="Strata-1.6.0-arm64.dmg" onclick="handleDmgDownload(event); closeCheckout();">
+          Download Strata-1.6.0-arm64.dmg
         </a>
       </div>
     </div>
@@ -1623,12 +1632,12 @@
 
   <script>
     const PRICING = {
-      EUR: { annual: '€15', monthly: '€1.25/month', crossover: '€74/yr' },
-      USD: { annual: '$15', monthly: '$1.25/month', crossover: '$74/yr' },
-      GBP: { annual: '£13', monthly: '£1.08/month', crossover: '£64/yr' },
-      CAD: { annual: 'CA$21', monthly: 'CA$1.75/month', crossover: 'CA$104/yr' },
-      AUD: { annual: 'A$24', monthly: 'A$2.00/month', crossover: 'A$114/yr' },
-      JPY: { annual: '¥2,400', monthly: '¥200/month', crossover: '¥11,500/yr' }
+      EUR: { annual: '€15', num: 15, sym: '€', monthly: '€1.25/month', crossover: '€74/yr' },
+      USD: { annual: '$15', num: 15, sym: '$', monthly: '$1.25/month', crossover: '$74/yr' },
+      GBP: { annual: '£13', num: 13, sym: '£', monthly: '£1.08/month', crossover: '£64/yr' },
+      CAD: { annual: 'CA$21', num: 21, sym: 'CA$', monthly: 'CA$1.75/month', crossover: 'CA$104/yr' },
+      AUD: { annual: 'A$24', num: 24, sym: 'A$', monthly: 'A$2.00/month', crossover: 'A$114/yr' },
+      JPY: { annual: '¥2,400', num: 2400, sym: '¥', monthly: '¥200/month', crossover: '¥11,500/yr' }
     };
 
     const HW_DATA = {
@@ -1656,6 +1665,31 @@
 
     let currentCurrency = 'EUR';
     let currentPlan = 'annual';
+    let appliedOffer = null;
+
+    function loadStudioCoupons() {
+      const defaults = [
+        { code: 'DEVPASS-FOUNDER', type: 'devpass', value: 100, active: true, delegation: true },
+        { code: 'NEWYEAR2027', type: 'percent', value: 50, active: true },
+        { code: 'LAUNCH50', type: 'percent', value: 50, active: true },
+        { code: 'VIPFREE', type: 'free_year', value: 100, active: true },
+        { code: 'FOUNDERLIFE', type: 'lifetime', value: 100, active: true },
+        { code: 'TRY30', type: 'trial', value: 30, active: true },
+        { code: 'SAVE5', type: 'fixed', value: 5, active: true }
+      ];
+      try {
+        const raw = localStorage.getItem('strata_dev_coupons_v1');
+        return raw ? JSON.parse(raw) : defaults;
+      } catch { return defaults; }
+    }
+
+    function loadStudioDevPasses() {
+      const defaults = [{ key: 'STRATA-DEVP-MSTR-2026', name: 'Founder Master', seats: 10, canIssue: true, revoked: false }];
+      try {
+        const raw = localStorage.getItem('strata_dev_passes_v1');
+        return raw ? JSON.parse(raw) : defaults;
+      } catch { return defaults; }
+    }
 
     // Currency switcher
     function setCurrency(code, btn) {
@@ -1686,6 +1720,11 @@
 
     // Checkout modal
     function openCheckout(plan) {
+      appliedOffer = null;
+      const cInp = document.getElementById('checkout-coupon');
+      const cMsg = document.getElementById('checkout-coupon-msg');
+      if (cInp) cInp.value = '';
+      if (cMsg) cMsg.style.display = 'none';
       selectPlan(plan || 'annual');
       document.getElementById('checkout-form-view').style.display = 'block';
       document.getElementById('checkout-success-view').style.display = 'none';
@@ -1705,9 +1744,82 @@
       updateCheckoutButton();
     }
 
+    function applyCheckoutCoupon() {
+      const code = (document.getElementById('checkout-coupon').value || '').trim().toUpperCase();
+      const msg = document.getElementById('checkout-coupon-msg');
+      msg.style.display = 'block';
+      if (!code) { appliedOffer = null; msg.style.display = 'none'; updateCheckoutButton(); return; }
+
+      const dp = loadStudioDevPasses().find(p => p.key.toUpperCase() === code && !p.revoked);
+      if (dp || /^STRATA-DEVP-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) {
+        appliedOffer = { type: 'devpass_key', code, canIssue: dp ? dp.canIssue : true };
+        msg.style.color = '#a78bfa';
+        msg.textContent = `Dev Pass verified (${code}) — €0 forever · Unlocks Dev Studio & Giving Dev Passes.`;
+        document.getElementById('card-fields').style.display = 'none';
+        updateCheckoutButton();
+        return;
+      }
+
+      const c = loadStudioCoupons().find(x => x.code.toUpperCase() === code);
+      if (!c) {
+        appliedOffer = null;
+        msg.style.color = '#f87171';
+        msg.textContent = `Code "${code}" not found.`;
+        updateCheckoutButton();
+        return;
+      }
+      if (!c.active) {
+        appliedOffer = null;
+        msg.style.color = '#fbbf24';
+        msg.textContent = `Coupon "${code}" is currently paused.`;
+        updateCheckoutButton();
+        return;
+      }
+
+      appliedOffer = c;
+      msg.style.color = '#30d158';
+      if (c.type === 'devpass') {
+        msg.style.color = '#a78bfa';
+        msg.textContent = `Coupon ${c.code} applied — Grants full Dev Pass (€0 forever)!`;
+        document.getElementById('card-fields').style.display = 'none';
+      } else if (c.type === 'free_year' || c.type === 'lifetime') {
+        msg.textContent = `Coupon ${c.code} applied — 100% Free ${c.type === 'lifetime' ? 'Lifetime' : '1-Year VIP'} Pass (€0)!`;
+        document.getElementById('card-fields').style.display = 'none';
+      } else if (c.type === 'percent') {
+        msg.textContent = `Coupon ${c.code} applied — ${c.value}% off!`;
+      } else if (c.type === 'fixed') {
+        msg.textContent = `Coupon ${c.code} applied — €${c.value} off!`;
+      } else if (c.type === 'trial') {
+        msg.textContent = `Coupon ${c.code} applied — +${c.value} extra free trial days!`;
+      } else if (c.type === 'seats') {
+        msg.textContent = `Coupon ${c.code} applied — ${c.value} Mac seats included!`;
+      }
+      updateCheckoutButton();
+    }
+
     function updateCheckoutButton() {
       const btn = document.getElementById('checkout-submit-btn');
       const p = PRICING[currentCurrency];
+      if (appliedOffer) {
+        if (appliedOffer.type === 'devpass' || appliedOffer.type === 'devpass_key') {
+          btn.textContent = 'Activate Strata Dev Pass · €0';
+          return;
+        }
+        if (appliedOffer.type === 'free_year' || appliedOffer.type === 'lifetime') {
+          btn.textContent = `Activate ${appliedOffer.type === 'lifetime' ? 'Lifetime' : 'VIP'} Pass · €0`;
+          return;
+        }
+        if (appliedOffer.type === 'percent') {
+          const disc = Math.max(0, p.num * (1 - appliedOffer.value / 100));
+          btn.textContent = `Activate Strata Pass · ${p.sym}${disc.toFixed(2)}/year`;
+          return;
+        }
+        if (appliedOffer.type === 'fixed') {
+          const disc = Math.max(0, p.num - appliedOffer.value);
+          btn.textContent = `Activate Strata Pass · ${p.sym}${disc.toFixed(2)}/year`;
+          return;
+        }
+      }
       btn.textContent = currentPlan === 'annual'
         ? `Activate Strata Pass · ${p.annual}/year`
         : 'Start 14-Day Free Trial · €0 today';
@@ -1723,12 +1835,22 @@
     function completeCheckout(e) {
       e.preventDefault();
       const email = document.getElementById('checkout-email').value.trim();
-      const key = `STRATA-${randomSeg()}-${randomSeg()}-${randomSeg()}`;
+      let key = `STRATA-${randomSeg()}-${randomSeg()}-${randomSeg()}`;
+      let subtitle = currentPlan === 'annual'
+        ? `Sent receipt to ${email}. Your Strata Pass (${PRICING[currentCurrency].annual}/yr) covers 2 Macs. Paste this key in Strata → Strata Pass:`
+        : `Started 14-day full trial for ${email}. Paste this trial key in Strata → Strata Pass:`;
+
+      if (appliedOffer) {
+        if (appliedOffer.type === 'devpass' || appliedOffer.type === 'devpass_key') {
+          key = appliedOffer.type === 'devpass_key' ? appliedOffer.code : `STRATA-DEVP-${randomSeg()}-${randomSeg()}`;
+          subtitle = `Dev Pass activated for ${email}! Paste this key in Strata → License Key to unlock Dev Studio and give Dev Passes:`;
+        } else {
+          subtitle = `Applied coupon ${appliedOffer.code} for ${email}. Paste this key in Strata → Strata Pass:`;
+        }
+      }
+
       document.getElementById('generated-key').textContent = key;
-      document.getElementById('success-subtitle').textContent =
-        currentPlan === 'annual'
-          ? `Sent receipt to ${email}. Your Strata Pass (${PRICING[currentCurrency].annual}/yr) covers 2 Macs. Paste this key in Strata → Strata Pass:`
-          : `Started 14-day full trial for ${email}. Paste this trial key in Strata → Strata Pass:`;
+      document.getElementById('success-subtitle').textContent = subtitle;
       document.getElementById('checkout-form-view').style.display = 'none';
       document.getElementById('checkout-success-view').style.display = 'block';
     }
@@ -1737,7 +1859,7 @@
       const status = document.getElementById('dmg-download-status');
       if (status) {
         status.style.display = 'block';
-        status.textContent = 'Downloading Strata-1.5.0-arm64.dmg (882 KB) — open the .dmg and right-click "Install Strata.app" → Open.';
+        status.textContent = 'Downloading Strata-1.6.0-arm64.dmg (4.5 MB) — open the .dmg and double-click "Install Strata.app" or "Install Strata.command".';
       }
     }
 

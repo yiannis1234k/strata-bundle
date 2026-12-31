@@ -5,16 +5,16 @@ import Darwin
 
 /// Memory and performance tier automatically calibrated for Apple Silicon Macs.
 public enum HardwareTier: String, Codable, CaseIterable, Sendable {
-    /// 8GB Unified Memory (e.g. MacBook Air / Pro M1 8GB).
+    /// 8GB Unified Memory (M-Series Macs with 8GB RAM).
     /// Applies aggressive memory savings: lightweight Steam flags, DXMT default,
     /// automatic idle wineserver cleanup, and conservative shader caches.
     case compact8GB
 
-    /// 16GB Unified Memory (e.g. MacBook Air M4 16GB).
+    /// 16GB Unified Memory (M-Series Macs with 16GB RAM).
     /// Full DXMT + MSync + Retina support with generous VRAM allocation.
     case balanced16GB
 
-    /// 24GB+ Unified Memory (Pro / Max / Ultra Macs).
+    /// 24GB+ Unified Memory (M-Series Pro / Max / Ultra Macs).
     /// Unrestricted multi-bottle concurrency and high-resolution scaling.
     case workstation24GBPlus
 
@@ -29,11 +29,11 @@ public enum HardwareTier: String, Codable, CaseIterable, Sendable {
     public var summary: String {
         switch self {
         case .compact8GB:
-            return "Tuned for 8GB unified memory: trims Steam background helpers, favors low-footprint DXMT, and reclaims idle Wine RAM automatically."
+            return "Built for M-Series with just 8GB RAM: trims Steam background helpers, favors low-footprint DXMT, and reclaims idle Wine RAM automatically."
         case .balanced16GB:
-            return "Tuned for 16GB Apple Silicon: full Steam UI, DXMT Metal acceleration, MSync, and crisp Retina scaling."
+            return "Tuned for 16GB M-Series Macs: full Steam UI, DXMT Metal acceleration, MSync, and crisp Retina scaling."
         case .workstation24GBPlus:
-            return "Full throughput for 24GB+ Macs: parallel bottles, high-DPI rendering, and expanded Metal shader caches."
+            return "Full throughput for 24GB+ M-Series Macs: parallel bottles, high-DPI rendering, and expanded Metal shader caches."
         }
     }
 
@@ -88,6 +88,9 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
     }
 
     /// Default environment variables recommended for fast Wine loading and smooth execution on M-Series Macs.
+    /// IMPORTANT: Graphics DLL overrides (d3d11/dxgi/d3d10core) live in Wine's Registry (`DllOverrides` + per-app `AppDefaults`),
+    /// NOT in `WINEDLLOVERRIDES`, because `WINEDLLOVERRIDES` overrides `AppDefaults` and would force DXMT onto
+    /// `steamwebhelper.exe` and `EpicGamesLauncher.exe` (causing black windows).
     public func recommendedWineEnvironment(
         backend: GraphicsBackend,
         syncMode: SyncMode,
@@ -99,12 +102,12 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             "LC_ALL": "en_US.UTF-8",
             "WINEARCH": "win64",
             "WINEDEBUG": "-all",
-            // Skip slow Mono/Gecko prompts and macOS menu-builder scans on launch
             "WINE_DISABLE_FAST_SYNC": "0",
             "STAGING_SHARED_MEMORY": "1",
             "MTL_SHADER_VALIDATION": "0",
             "DXVK_LOG_LEVEL": "none",
-            "DXMT_LOG_LEVEL": "none"
+            "DXMT_LOG_LEVEL": "none",
+            "WINEDLLOVERRIDES": "winemenubuilder.exe=d"
         ]
 
         switch syncMode {
@@ -119,12 +122,8 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             env["WINEESYNC"] = "0"
         }
 
-        // Only disable winemenubuilder.exe at runtime (keep mscoree/mshtml intact so app UIs render properly)
-        let baseOverrides = "winemenubuilder.exe=d"
-
         switch backend {
         case .dxmt:
-            env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;\(baseOverrides)"
             // Never force MetalFX spatial swapchain globally — it causes solid black windows in Steam & 2D UIs
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
             env["DXMT_SHADER_CACHE"] = StrataPaths.shaderCacheDirectory.path
@@ -132,7 +131,6 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
                 env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
             }
         case .dxvk:
-            env["WINEDLLOVERRIDES"] = "d3d9,d3d10core,d3d11,dxgi=n,b;\(baseOverrides)"
             env["MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS"] = "1"
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
             env["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "0"
@@ -140,11 +138,10 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             env["DXVK_STATE_CACHE"] = "1"
             env["DXVK_STATE_CACHE_PATH"] = StrataPaths.shaderCacheDirectory.path
         case .d3dMetalUserSupplied:
-            env["WINEDLLOVERRIDES"] = baseOverrides
             env["ROSETTA_ADVERTISE_AVX"] = "1"
             env["D3DM_ENABLE_METALFX"] = lowMemoryMode ? "1" : "0"
         case .wineD3D:
-            env["WINEDLLOVERRIDES"] = "d3d11,dxgi=b;\(baseOverrides)"
+            env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=b;winemenubuilder.exe=d"
         }
 
         if metalHUD {

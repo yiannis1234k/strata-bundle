@@ -189,30 +189,43 @@ public actor CatalogService {
         settings.graphicsBackend = recipe.recommendedBackend
         settings.windowsVersion = recipe.recommendedWindowsVersion
 
-        let bottle = try await bottleManager.createBottle(
-            name: recipe.name,
-            preset: recipe.recommendedPreset,
-            hardware: hardware,
-            settingsOverride: settings,
-            onLog: onLog
-        )
-
-        let localInstaller: URL?
-        if let customInstallerURL {
-            localInstaller = customInstallerURL
-        } else if let urlString = recipe.installerURL, let remoteURL = URL(string: urlString) {
-            onProgress?("Downloading \(recipe.name)...", 0.4)
-            let fileName = remoteURL.lastPathComponent.isEmpty ? "\(recipe.id)-setup.exe" : remoteURL.lastPathComponent
-            let cached = StrataPaths.downloadsDirectory.appendingPathComponent(fileName)
-            if !FileManager.default.fileExists(atPath: cached.path) {
-                let (tempURL, _) = try await URLSession.shared.download(from: remoteURL)
-                try FileManager.default.moveItem(at: tempURL, to: cached)
+        // Start fast multi-stream download in parallel while Wine initializes the container
+        async let installerDownloadTask: URL? = {
+            if let customInstallerURL {
+                return customInstallerURL
+            } else if let urlString = recipe.installerURL, let remoteURL = URL(string: urlString) {
+                let fileName = remoteURL.lastPathComponent.isEmpty ? "\(recipe.id)-setup.exe" : remoteURL.lastPathComponent
+                let cached = StrataPaths.downloadsDirectory.appendingPathComponent(fileName)
+                if !FileManager.default.fileExists(atPath: cached.path) {
+                    onLog?("Fast-downloading \(fileName) (multi-stream)...\n")
+                    try await FastDownloader.shared.download(from: remoteURL, to: cached, streams: 6)
+                } else {
+                    onLog?("Using cached \(fileName).\n")
+                }
+                return cached
             }
-            localInstaller = cached
+            return nil
+        }()
+
+        let existingBottles = try await bottleManager.loadAllBottles()
+        let bottle: Bottle
+        if let found = existingBottles.first(where: { $0.name.caseInsensitiveCompare(recipe.name) == .orderedSame }) {
+            bottle = found
+            onLog?("Using existing container \"\(bottle.name)\".\n")
         } else {
-            localInstaller = nil
+            bottle = try await bottleManager.createBottle(
+                name: recipe.name,
+                preset: recipe.recommendedPreset,
+                hardware: hardware,
+                settingsOverride: settings,
+                onLog: onLog
+            )
         }
 
+        onProgress?("Downloading \(recipe.name)...", 0.45)
+        let localInstaller = try await installerDownloadTask
+
+        let beforeExes = await bottleManager.snapshotProgramExecutables(in: bottle)
         if let installer = localInstaller {
             onProgress?("Running \(recipe.name) installer...", 0.7)
             _ = try await bottleManager.runInstaller(
@@ -225,16 +238,32 @@ public actor CatalogService {
         }
 
         var updated = bottle
-        if !recipe.postInstallExecutable.isEmpty {
+        var resolvedExe = recipe.postInstallExecutable
+        if !resolvedExe.isEmpty {
+            let expectedURL = bottle.driveCURL.appendingPathComponent(resolvedExe)
+            if !FileManager.default.fileExists(atPath: expectedURL.path) {
+                // Auto-detect installed exe (e.g. EpicGamesLauncher.exe in Program Files vs Program Files (x86))
+                let afterExes = await bottleManager.snapshotProgramExecutables(in: bottle)
+                let targetName = URL(fileURLWithPath: resolvedExe).lastPathComponent.lowercased()
+                let newExes = afterExes.subtracting(beforeExes)
+                if let exactMatch = afterExes.first(where: { URL(fileURLWithPath: $0).lastPathComponent.lowercased() == targetName }) {
+                    resolvedExe = exactMatch
+                } else if let detected = newExes.first {
+                    resolvedExe = detected
+                }
+            }
+
             let app = WindowsApp(
                 name: recipe.name,
-                relativeExecutablePath: recipe.postInstallExecutable,
+                relativeExecutablePath: resolvedExe,
                 arguments: recipe.launchArguments,
                 category: recipe.category,
                 iconSymbol: recipe.iconSymbol,
                 accentHex: recipe.accentHex
             )
-            updated.pinnedApps.append(app)
+            if !updated.pinnedApps.contains(where: { $0.relativeExecutablePath.caseInsensitiveCompare(resolvedExe) == .orderedSame }) {
+                updated.pinnedApps.insert(app, at: 0)
+            }
             try await bottleManager.save(updated)
         }
 

@@ -38,11 +38,11 @@ elif [[ -d "$ROOT_DIR/Runtime/dxmt/x86_64-windows" ]]; then
   fast_copy "$ROOT_DIR/Runtime/dxmt" "$RUNTIME_DIR/dxmt"
   echo "[OK] DXMT installed instantly from local bundle."
 else
-  echo "Downloading DXMT..."
-  DXMT_URL="$(curl -fsSL https://api.github.com/repos/3Shain/dxmt/releases/latest \
+  echo "Fast-downloading DXMT..."
+  DXMT_URL="$(curl -fsSL --http2 --compressed --retry 3 https://api.github.com/repos/3Shain/dxmt/releases/latest \
     | grep -Eo 'https://[^"]+\.tar\.gz' | head -n 1 || true)"
   if [[ -n "$DXMT_URL" ]]; then
-    curl -fsSL "$DXMT_URL" -o "$TMP_DIR/dxmt.tar.gz"
+    curl -fsSL --http2 --compressed --retry 3 "$DXMT_URL" -o "$TMP_DIR/dxmt.tar.gz"
     tar -xzf "$TMP_DIR/dxmt.tar.gz" -C "$RUNTIME_DIR/dxmt" --strip-components=1
     echo "[OK] DXMT installed."
   fi
@@ -56,11 +56,11 @@ elif [[ -d "$ROOT_DIR/Runtime/dxvk/x64" ]]; then
   fast_copy "$ROOT_DIR/Runtime/dxvk" "$RUNTIME_DIR/dxvk"
   echo "[OK] DXVK installed instantly from local bundle."
 else
-  echo "Downloading DXVK..."
-  DXVK_URL="$(curl -fsSL https://api.github.com/repos/doitsujin/dxvk/releases/latest \
+  echo "Fast-downloading DXVK..."
+  DXVK_URL="$(curl -fsSL --http2 --compressed --retry 3 https://api.github.com/repos/doitsujin/dxvk/releases/latest \
     | grep -Eo 'https://[^"]+dxvk-[^"]+\.tar\.gz' | head -n 1 || true)"
   if [[ -n "$DXVK_URL" ]]; then
-    curl -fsSL "$DXVK_URL" -o "$TMP_DIR/dxvk.tar.gz"
+    curl -fsSL --http2 --compressed --retry 3 "$DXVK_URL" -o "$TMP_DIR/dxvk.tar.gz"
     tar -xzf "$TMP_DIR/dxvk.tar.gz" -C "$RUNTIME_DIR/dxvk" --strip-components=1
     echo "[OK] DXVK installed."
   fi
@@ -76,18 +76,18 @@ elif [[ -d "/Applications/Wine Stable.app/Contents/Resources/wine" ]]; then
   echo "[OK] Wine runtime ready."
 elif command -v brew >/dev/null 2>&1; then
   echo "Installing wine-stable via Homebrew (skipping slow brew auto-update)..."
-  HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --cask --no-quarantine wine-stable
+  HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1 brew install --cask --no-quarantine wine-stable
   if [[ -d "/Applications/Wine Stable.app/Contents/Resources/wine" ]]; then
     rm -rf "$RUNTIME_DIR/wine"
     fast_copy "/Applications/Wine Stable.app/Contents/Resources/wine" "$RUNTIME_DIR/wine"
     echo "[OK] Wine runtime installed into Strata."
   fi
 else
-  echo "Downloading self-contained macOS Wine runtime directly..."
-  WINE_URL="$(curl -fsSL https://api.github.com/repos/Gcenx/macOS_Wine_builds/releases/latest \
+  echo "Fast-downloading self-contained macOS Wine runtime..."
+  WINE_URL="$(curl -fsSL --http2 --compressed --retry 3 https://api.github.com/repos/Gcenx/macOS_Wine_builds/releases/latest \
     | grep -Eo 'https://[^"]+\.tar\.xz' | head -n 1 || true)"
   if [[ -n "$WINE_URL" ]]; then
-    curl -fL --progress-bar "$WINE_URL" -o "$TMP_DIR/wine.tar.xz"
+    curl -fL --http2 --compressed --retry 3 --progress-bar "$WINE_URL" -o "$TMP_DIR/wine.tar.xz"
     mkdir -p "$TMP_DIR/wine-extract"
     tar -xf "$TMP_DIR/wine.tar.xz" -C "$TMP_DIR/wine-extract"
     WINE_BIN_DIR="$(find "$TMP_DIR/wine-extract" -type d -name bin -maxdepth 5 | head -n 1 || true)"
