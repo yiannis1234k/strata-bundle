@@ -222,6 +222,27 @@ public actor BottleManager {
         "GPUWebView"=dword:00000000
         "H264HWAccel"=dword:00000000
         "DWriteEnable"=dword:00000000
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steam.exe\\DllOverrides]
+        "d3d11"="builtin"
+        "dxgi"="builtin"
+        "d3d10core"="builtin"
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides]
+        "d3d11"="builtin"
+        "dxgi"="builtin"
+        "d3d10core"="builtin"
+        "libglesv2"="disabled"
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicGamesLauncher.exe\\DllOverrides]
+        "d3d11"="builtin"
+        "dxgi"="builtin"
+        "d3d10core"="builtin"
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicWebHelper.exe\\DllOverrides]
+        "d3d11"="builtin"
+        "dxgi"="builtin"
+        "d3d10core"="builtin"
         """
 
         let tempRegURL = bottle.directoryURL.appendingPathComponent("strata-tuning.reg")
@@ -352,12 +373,14 @@ public actor BottleManager {
 
         var env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
 
-        let isSteam = app.relativeExecutablePath.lowercased().hasSuffix("steam.exe")
+        let lowerExe = app.relativeExecutablePath.lowercased()
+        let isSteam = lowerExe.hasSuffix("steam.exe")
+        let isEpic = lowerExe.hasSuffix("epicgameslauncher.exe")
+
         if isSteam {
-            // Re-apply anti-black-screen registry keys to existing Steam containers automatically
+            // Re-apply per-app AppDefaults & anti-black-screen registry keys automatically
             try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
 
-            // Mandatory macOS Wine flags so steamwebhelper (Chromium) renders cleanly instead of a black window
             let requiredSteamFlags = [
                 "-no-cef-sandbox",
                 "-cef-disable-gpu",
@@ -375,6 +398,13 @@ public actor BottleManager {
                 }
             }
             env["STEAM_DISABLE_GPU_COMPOSITING"] = "1"
+            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
+        } else if isEpic {
+            // Epic Games Launcher requires -opengl under Wine on macOS to prevent black/blank Slate UI
+            try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+            for flag in ["-opengl", "-SkipBuildPatchPrereq"] where !args.contains(flag) {
+                args.append(flag)
+            }
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         }
 
