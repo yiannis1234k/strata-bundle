@@ -91,7 +91,7 @@ struct PerformanceView: View {
                             .disabled(store.activeTask != nil)
                         }
                         Button("Re-check") {
-                            Task { await store.refreshAll() }
+                            Task { await store.refreshAll(forceRuntimeCheck: true) }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)

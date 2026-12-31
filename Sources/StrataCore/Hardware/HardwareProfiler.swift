@@ -203,8 +203,7 @@ public enum HardwareProfiler {
         let chip = sysctlString("machdep.cpu.brand_string") ?? "Apple Silicon"
         let isArm = sysctlInt("hw.optional.arm64") == 1 || chip.localizedCaseInsensitiveContains("Apple")
         let pCores = sysctlInt("hw.perflevel0.physicalcpu") ?? max(4, totalCores / 2)
-        let rosettaInstalled = FileManager.default.fileExists(atPath: "/Library/Apple/usr/libexec/oah/libRosettaRuntime")
-            || FileManager.default.fileExists(atPath: "/usr/libexec/rosetta/runtime")
+        let rosettaInstalled = Self.checkRosettaInstalled()
 
         let os = ProcessInfo.processInfo.operatingSystemVersion
         let versionString = "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
@@ -218,6 +217,32 @@ public enum HardwareProfiler {
             isRosettaInstalled: rosettaInstalled,
             macOSVersionString: versionString
         )
+    }
+
+    private static func checkRosettaInstalled() -> Bool {
+        let fm = FileManager.default
+        let knownPaths = [
+            "/Library/Apple/usr/share/rosetta/rosetta",
+            "/Library/Apple/usr/libexec/oah/libRosettaRuntime",
+            "/usr/libexec/rosetta/runtime",
+            "/Library/Apple/System/Library/LaunchDaemons/com.apple.oahd.plist"
+        ]
+        if knownPaths.contains(where: { fm.fileExists(atPath: $0) }) {
+            return true
+        }
+        // Definitive fallback: test running /usr/bin/true under x86_64 via Rosetta 2
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
+        proc.arguments = ["-x86_64", "/usr/bin/true"]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     public static func currentMemoryTelemetry() -> MemoryTelemetry {

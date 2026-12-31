@@ -196,8 +196,20 @@ final class AppStore {
         return bottles.first
     }
 
+    func installedEntry(for recipe: CatalogRecipe) -> InstalledAppEntry? {
+        allInstalledApps.first { entry in
+            if !recipe.postInstallExecutable.isEmpty,
+               entry.app.relativeExecutablePath.caseInsensitiveCompare(recipe.postInstallExecutable) == .orderedSame {
+                return true
+            }
+            let cleanRecipeName = recipe.name.replacingOccurrences(of: " for Windows", with: "")
+            return entry.app.name.caseInsensitiveCompare(recipe.name) == .orderedSame
+                || entry.app.name.caseInsensitiveCompare(cleanRecipeName) == .orderedSame
+        }
+    }
+
     func bootstrap() async {
-        await refreshAll()
+        await refreshAll(forceRuntimeCheck: true)
         startMemoryPolling()
         // Pre-warm primary container's wineserver in the background so apps launch much faster
         if let primary = bottles.first, runtimeStatus?.isCoreReady == true {
@@ -207,10 +219,10 @@ final class AppStore {
         }
     }
 
-    func refreshAll() async {
+    func refreshAll(forceRuntimeCheck: Bool = false) async {
         hardware = HardwareProfiler.detectCurrentMac()
         memory = HardwareProfiler.currentMemoryTelemetry()
-        runtimeStatus = await runtimeManager.inspectRuntime()
+        runtimeStatus = await runtimeManager.inspectRuntime(forceRefresh: forceRuntimeCheck)
         licenseStatus = await licenseManager.currentStatus()
 
         do {
@@ -468,7 +480,7 @@ final class AppStore {
                     Task { @MainActor in self?.consoleLog.append(line) }
                 }
             )
-            await refreshAll()
+            await refreshAll(forceRuntimeCheck: true)
             activeTask = nil
             statusBanner = "Strata Engine ready (Rosetta 2 + Wine + DXMT + DXVK installed)."
         } catch {
@@ -483,7 +495,7 @@ final class AppStore {
             try await runtimeManager.installRosetta { [weak self] line in
                 Task { @MainActor in self?.consoleLog.append(line) }
             }
-            await refreshAll()
+            await refreshAll(forceRuntimeCheck: true)
             activeTask = nil
             statusBanner = "Rosetta 2 installed successfully."
         } catch {

@@ -70,7 +70,7 @@ public actor RuntimeManager {
     /// Probes the app bundle, ~/Library/Application Support/Strata/Runtime, and common macOS Wine paths.
     /// Uses an in-memory cache by default so launching apps never stalls waiting on `wine64 --version`.
     public func inspectRuntime(forceRefresh: Bool = false) async -> RuntimeStatus {
-        if !forceRefresh, let cachedStatus, cachedStatus.isCoreReady {
+        if !forceRefresh, let cachedStatus, cachedStatus.isFullyReady {
             return cachedStatus
         }
 
@@ -82,11 +82,13 @@ public actor RuntimeManager {
             Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/wine"),
             // 2. Strata-managed runtime in Application Support (downloaded in-app)
             StrataPaths.wineDirectory,
-            // 3. System / Homebrew fallback paths
+            // 3. System / Homebrew Wine builds
             URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine"),
+            URL(fileURLWithPath: "/Applications/Wine Devel.app/Contents/Resources/wine"),
+            URL(fileURLWithPath: "/Applications/Wine Staging.app/Contents/Resources/wine"),
             URL(fileURLWithPath: "/Applications/Wine Crossover.app/Contents/Resources/wine"),
-            URL(fileURLWithPath: "/opt/homebrew/opt/wine-stable"),
-            URL(fileURLWithPath: "/usr/local/opt/wine-stable")
+            URL(fileURLWithPath: "/opt/homebrew"),
+            URL(fileURLWithPath: "/usr/local")
         ]
 
         var foundWine: URL?
@@ -117,18 +119,14 @@ public actor RuntimeManager {
             }
         }
 
-        let bundledDXMTNew = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt/x86_64-windows/d3d11.dll")
-        let bundledDXMTOld = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt/x64/d3d11.dll")
-        let bundledDXVK = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk/x64/d3d11.dll")
-        let dxmtNew = StrataPaths.dxmtDirectory.appendingPathComponent("x86_64-windows/d3d11.dll")
-        let dxmtOld = StrataPaths.dxmtDirectory.appendingPathComponent("x64/d3d11.dll")
-        let dxvkX64 = StrataPaths.dxvkDirectory.appendingPathComponent("x64/d3d11.dll")
+        let bundledDXMTDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt")
+        let bundledDXVKDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk")
         let userD3DM = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external/libd3dshared.dylib")
 
-        let dxmtReady = fm.fileExists(atPath: dxmtNew.path)
-            || fm.fileExists(atPath: dxmtOld.path)
-            || fm.fileExists(atPath: bundledDXMTNew.path)
-            || fm.fileExists(atPath: bundledDXMTOld.path)
+        let dxmtReady = Self.containsDLL("d3d11.dll", in: StrataPaths.dxmtDirectory)
+            || Self.containsDLL("d3d11.dll", in: bundledDXMTDir)
+        let dxvkReady = Self.containsDLL("d3d11.dll", in: StrataPaths.dxvkDirectory)
+            || Self.containsDLL("d3d11.dll", in: bundledDXVKDir)
 
         let status = RuntimeStatus(
             isRosettaReady: hw.isRosettaInstalled,
@@ -136,11 +134,31 @@ public actor RuntimeManager {
             wineServerURL: foundServer,
             wineVersion: wineVersion,
             isDXMTInstalled: dxmtReady,
-            isDXVKInstalled: fm.fileExists(atPath: dxvkX64.path) || fm.fileExists(atPath: bundledDXVK.path),
+            isDXVKInstalled: dxvkReady,
             isUserD3DMetalInstalled: fm.fileExists(atPath: userD3DM.path)
         )
         self.cachedStatus = status
         return status
+    }
+
+    private static func containsDLL(_ filename: String, in directory: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path) else { return false }
+        let directPaths = [
+            directory.appendingPathComponent("x86_64-windows/\(filename)"),
+            directory.appendingPathComponent("x64/\(filename)"),
+            directory.appendingPathComponent(filename)
+        ]
+        if directPaths.contains(where: { fm.fileExists(atPath: $0.path) }) {
+            return true
+        }
+        guard let enumerator = fm.enumerator(at: directory, includingPropertiesForKeys: nil) else { return false }
+        for case let url as URL in enumerator {
+            if url.lastPathComponent.caseInsensitiveCompare(filename) == .orderedSame {
+                return true
+            }
+        }
+        return false
     }
 
     /// One-click in-app setup: installs Rosetta 2, Wine, DXMT, and DXVK automatically without Terminal.

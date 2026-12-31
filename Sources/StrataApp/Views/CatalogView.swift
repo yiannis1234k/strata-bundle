@@ -66,17 +66,36 @@ struct CatalogView: View {
 
                         Spacer()
 
-                        Button {
-                            Task { await store.installRecipe(steam) }
-                        } label: {
-                            Text("Install Steam")
-                                .font(.headline)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                        if let installedSteam = store.installedEntry(for: steam) {
+                            VStack(alignment: .trailing, spacing: 6) {
+                                Label("Installed", systemImage: "checkmark.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.green)
+                                Button {
+                                    Task { await store.launch(installedSteam) }
+                                } label: {
+                                    Text("Launch Steam")
+                                        .font(.headline)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.green)
+                                .controlSize(.large)
+                            }
+                        } else {
+                            Button {
+                                Task { await store.installRecipe(steam) }
+                            } label: {
+                                Text("Install Steam")
+                                    .font(.headline)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .disabled(store.activeTask != nil)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(store.activeTask != nil)
                     }
                     .strataCard(padding: 22)
                 }
@@ -98,10 +117,18 @@ struct CatalogView: View {
                 // Catalog Cards
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), spacing: 16)], spacing: 16) {
                     ForEach(recipes) { recipe in
+                        let installed = store.installedEntry(for: recipe)
                         RecipeCard(
                             recipe: recipe,
+                            isInstalled: installed != nil,
                             isBusy: store.activeTask != nil,
-                            onInstall: { Task { await store.installRecipe(recipe) } }
+                            onAction: {
+                                if let installed {
+                                    Task { await store.launch(installed) }
+                                } else {
+                                    Task { await store.installRecipe(recipe) }
+                                }
+                            }
                         )
                     }
                 }
@@ -134,8 +161,9 @@ private struct FilterButton: View {
 
 private struct RecipeCard: View {
     let recipe: CatalogRecipe
+    let isInstalled: Bool
     let isBusy: Bool
-    let onInstall: () -> Void
+    let onAction: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -158,6 +186,11 @@ private struct RecipeCard: View {
                         .lineLimit(1)
                 }
                 Spacer()
+                if isInstalled {
+                    Label("Installed", systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.green)
+                }
             }
 
             Text(recipe.description)
@@ -184,10 +217,17 @@ private struct RecipeCard: View {
 
                 Spacer()
 
-                Button(recipe.installerURL == nil ? "Import .exe" : "Install", action: onInstall)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(isBusy)
+                if isInstalled {
+                    Button("Launch", action: onAction)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .controlSize(.small)
+                } else {
+                    Button(recipe.installerURL == nil ? "Import .exe" : "Install", action: onAction)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(isBusy)
+                }
             }
         }
         .strataCard(padding: 16)
