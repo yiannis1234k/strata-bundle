@@ -1743,16 +1743,7 @@
       const status = document.getElementById('dmg-download-status');
       if (status) {
         status.style.display = 'block';
-        status.textContent = 'Downloading Strata-1.0.0-arm64.dmg — open the .dmg and drag Strata.app to Applications.';
-      }
-      // In local artifact iframe preview (file:// or srcdoc), scroll smoothly to #download instead of failing on relative path
-      if (window.location.protocol === 'file:' || window.location.protocol === 'about:' || window.location.origin === 'null') {
-        e.preventDefault();
-        const section = document.getElementById('download');
-        if (section) section.scrollIntoView({ behavior: 'smooth' });
-        if (status) {
-          status.textContent = 'Preview mode: Build Strata-1.0.0-arm64.dmg on your Mac with ./Scripts/build-dmg.sh (auto-copied to Website/downloads/).';
-        }
+        status.textContent = 'Downloading Strata-1.0.0-arm64.dmg (882 KB) — open the .dmg and right-click "Install Strata.app" → Open.';
       }
     }
 
