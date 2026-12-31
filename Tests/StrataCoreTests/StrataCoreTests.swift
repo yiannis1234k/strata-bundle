@@ -38,7 +38,7 @@ final class StrataCoreTests: XCTestCase {
             lowMemoryMode: settings.lowMemoryMode
         )
         XCTAssertEqual(env["WINEMSYNC"], "1")
-        XCTAssertEqual(env["DXMT_METALFX_SPATIAL_SWAPCHAIN"], "1")
+        XCTAssertEqual(env["DXMT_METALFX_SPATIAL_SWAPCHAIN"], "0")
         XCTAssertEqual(env["WINE_LARGE_ADDRESS_AWARE"], "1")
     }
 

@@ -119,13 +119,14 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             env["WINEESYNC"] = "0"
         }
 
-        // Disable winemenubuilder.exe everywhere so Wine doesn't stall scanning icons on launch
-        let baseOverrides = "winemenubuilder.exe=d;mscoree,mshtml="
+        // Only disable winemenubuilder.exe at runtime (keep mscoree/mshtml intact so app UIs render properly)
+        let baseOverrides = "winemenubuilder.exe=d"
 
         switch backend {
         case .dxmt:
             env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;\(baseOverrides)"
-            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = lowMemoryMode ? "1" : "0"
+            // Never force MetalFX spatial swapchain globally — it causes solid black windows in Steam & 2D UIs
+            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
             env["DXMT_SHADER_CACHE"] = StrataPaths.shaderCacheDirectory.path
             if lowMemoryMode {
                 env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"

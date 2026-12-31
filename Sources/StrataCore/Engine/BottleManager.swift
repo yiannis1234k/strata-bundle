@@ -194,7 +194,8 @@ public actor BottleManager {
         guard let wineBinary = runtime.wineBinaryURL else { return }
 
         let dpiHex = String(format: "%08x", bottle.settings.dpiScale)
-        let retinaValue = bottle.settings.retinaMode ? "y" : "n"
+        // Force RetinaMode off for gaming/Steam containers so Wine's Mac Driver doesn't render a black Metal/GL viewport
+        let retinaValue = (bottle.preset == .gaming) ? "n" : (bottle.settings.retinaMode ? "y" : "n")
         let winVer = bottle.settings.windowsVersion
 
         let regContent = """
@@ -209,18 +210,18 @@ public actor BottleManager {
         "RetinaMode"="\(retinaValue)"
         "LeftCommandIsCtrl"="N"
         "RightCommandIsCtrl"="N"
+        "CaptureDisplaysForFullscreen"="N"
+        "AllowVerticalSync"="N"
 
         [HKEY_CURRENT_USER\\Control Panel\\Desktop]
         "LogPixels"=dword:\(dpiHex)
         "FontSmoothing"="2"
         "FontSmoothingType"=dword:00000002
 
-        [HKEY_CURRENT_USER\\Software\\Wine\\Direct3D]
-        "MaxVersionGL"=dword:00040001
-
         [HKEY_CURRENT_USER\\Software\\Valve\\Steam]
         "GPUWebView"=dword:00000000
         "H264HWAccel"=dword:00000000
+        "DWriteEnable"=dword:00000000
         """
 
         let tempRegURL = bottle.directoryURL.appendingPathComponent("strata-tuning.reg")
@@ -349,14 +350,21 @@ public actor BottleManager {
 
         var args = [exeURL.path] + app.arguments
 
+        var env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+
         let isSteam = app.relativeExecutablePath.lowercased().hasSuffix("steam.exe")
         if isSteam {
-            // Mandatory macOS Wine flags so steamwebhelper (Chromium) renders cleanly instead of a black screen
+            // Re-apply anti-black-screen registry keys to existing Steam containers automatically
+            try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+
+            // Mandatory macOS Wine flags so steamwebhelper (Chromium) renders cleanly instead of a black window
             let requiredSteamFlags = [
                 "-no-cef-sandbox",
                 "-cef-disable-gpu",
                 "-cef-disable-gpu-compositing",
-                "-cef-disable-sandbox"
+                "-cef-disable-gpu-vsync",
+                "-cef-disable-sandbox",
+                "-disable-gpu-compositing"
             ]
             for flag in requiredSteamFlags where !args.contains(flag) {
                 args.append(flag)
@@ -366,9 +374,10 @@ public actor BottleManager {
                     args.append(flag)
                 }
             }
+            env["STEAM_DISABLE_GPU_COMPOSITING"] = "1"
+            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         }
 
-        let env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
         let pid = try await runner.launchDetached(
             executableURL: wineBinary,
             arguments: args,
