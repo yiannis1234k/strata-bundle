@@ -1,0 +1,408 @@
+import Foundation
+
+public enum BottleError: LocalizedError, Sendable {
+    case bottleAlreadyExists(String)
+    case bottleNotFound(UUID)
+    case executableMissing(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .bottleAlreadyExists(let name):
+            return "A container named \"\(name)\" already exists."
+        case .bottleNotFound:
+            return "The selected Strata container could not be found on disk."
+        case .executableMissing(let path):
+            return "Windows executable not found at \(path)."
+        }
+    }
+}
+
+/// Manages isolated Windows bottles (Wine prefixes), graphics DLL deployment, registry tuning,
+/// application launching, and M1 8GB memory reclamation.
+public actor BottleManager {
+    private let runtimeManager: RuntimeManager
+    private let runner: ProcessRunner
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
+
+    public init(
+        runtimeManager: RuntimeManager = RuntimeManager(),
+        runner: ProcessRunner = ProcessRunner()
+    ) {
+        self.runtimeManager = runtimeManager
+        self.runner = runner
+
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        enc.dateEncodingStrategy = .iso8601
+        self.encoder = enc
+
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        self.decoder = dec
+    }
+
+    // MARK: - Persistence
+
+    public func loadAllBottles() throws -> [Bottle] {
+        try StrataPaths.ensureBaseDirectoriesExist()
+        let fm = FileManager.default
+        let items = try fm.contentsOfDirectory(
+            at: StrataPaths.bottlesDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )
+
+        var bottles: [Bottle] = []
+        for dir in items {
+            let metaURL = dir.appendingPathComponent("strata-bottle.json")
+            guard fm.fileExists(atPath: metaURL.path) else { continue }
+            if let data = try? Data(contentsOf: metaURL),
+               let bottle = try? decoder.decode(Bottle.self, from: data) {
+                bottles.append(bottle)
+            }
+        }
+        return bottles.sorted { ($0.lastUsedAt ?? $0.createdAt) > ($1.lastUsedAt ?? $1.createdAt) }
+    }
+
+    public func save(_ bottle: Bottle) throws {
+        try StrataPaths.ensureBaseDirectoriesExist()
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: bottle.directoryURL.path) {
+            try fm.createDirectory(at: bottle.directoryURL, withIntermediateDirectories: true)
+        }
+        let data = try encoder.encode(bottle)
+        try data.write(to: bottle.metadataURL, options: .atomic)
+    }
+
+    public func delete(_ bottle: Bottle) async throws {
+        // Ensure no background wineserver locks files inside the bottle before removal.
+        try? await reclaimMemory(for: bottle)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: bottle.directoryURL.path) {
+            try fm.removeItem(at: bottle.directoryURL)
+        }
+    }
+
+    // MARK: - Creation & Prefix Initialization
+
+    public func createBottle(
+        name: String,
+        preset: BottlePreset,
+        hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac(),
+        settingsOverride: BottleSettings? = nil,
+        onLog: (@Sendable (String) -> Void)? = nil
+    ) async throws -> Bottle {
+        try StrataPaths.ensureBaseDirectoriesExist()
+
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existing = try loadAllBottles()
+        if existing.contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            throw BottleError.bottleAlreadyExists(trimmed)
+        }
+
+        let settings = settingsOverride ?? BottleSettings.recommended(for: preset, hardware: hardware)
+        let bottle = Bottle(name: trimmed, preset: preset, settings: settings)
+        try save(bottle)
+
+        let status = await runtimeManager.inspectRuntime()
+        if let wineBinary = status.wineBinaryURL {
+            onLog?("Initializing Windows container \"\(bottle.name)\" (\(settings.windowsVersion.displayName))...\n")
+            let env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+            let initResult = try await runner.run(
+                executableURL: wineBinary,
+                arguments: ["wineboot", "--init"],
+                environment: env,
+                workingDirectory: bottle.directoryURL,
+                onOutput: onLog
+            )
+            if !initResult.succeeded {
+                onLog?("Note: wineboot returned status \(initResult.exitCode); continuing configuration.\n")
+            }
+
+            try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status, onLog: onLog)
+            try deployGraphicsBackend(for: bottle, onLog: onLog)
+
+            if settings.autoReclaimRAM {
+                try? await reclaimMemory(for: bottle)
+            }
+        } else {
+            // Still create drive_c scaffold so the bottle is valid even before runtime download completes.
+            try FileManager.default.createDirectory(at: bottle.driveCURL, withIntermediateDirectories: true)
+            onLog?("Created container scaffold. Download the Strata Runtime to finish Wine initialization.\n")
+        }
+
+        return bottle
+    }
+
+    // MARK: - Environment & Graphics DLL Deployment
+
+    /// Constructs the full Wine + Metal + Rosetta environment dictionary for a given bottle.
+    public nonisolated func buildEnvironment(
+        for bottle: Bottle,
+        hardware: MacHardwareProfile,
+        runtime: RuntimeStatus? = nil
+    ) -> [String: String] {
+        var env = hardware.recommendedWineEnvironment(
+            backend: bottle.settings.graphicsBackend,
+            syncMode: bottle.settings.syncMode,
+            metalHUD: bottle.settings.metalHUD,
+            lowMemoryMode: bottle.settings.lowMemoryMode
+        )
+
+        env["WINEPREFIX"] = bottle.directoryURL.path
+
+        if let wineBinDir = runtime?.wineBinaryURL?.deletingLastPathComponent().path {
+            let currentPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+            env["PATH"] = "\(wineBinDir):\(currentPath)"
+        }
+
+        if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
+            let extLib = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path
+            env["DYLD_FALLBACK_LIBRARY_PATH"] = extLib
+        }
+
+        for (k, v) in bottle.settings.customEnvironment {
+            env[k] = v
+        }
+
+        return env
+    }
+
+    /// Generates and imports a Windows `.reg` file configuring Windows version, Retina mode, DPI scaling,
+    /// font smoothing (ClearType-like readability for business apps), and GPU identity.
+    public func applyRegistryConfiguration(
+        for bottle: Bottle,
+        hardware: MacHardwareProfile,
+        runtime: RuntimeStatus,
+        onLog: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        guard let wineBinary = runtime.wineBinaryURL else { return }
+
+        let dpiHex = String(format: "%08x", bottle.settings.dpiScale)
+        let retinaValue = bottle.settings.retinaMode ? "y" : "n"
+        let winVer = bottle.settings.windowsVersion
+
+        let regContent = """
+        Windows Registry Editor Version 5.00
+
+        [HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion]
+        "ProductName"="\(winVer.registryProductName)"
+        "CurrentBuild"="\(winVer.registryBuildNumber)"
+        "CurrentBuildNumber"="\(winVer.registryBuildNumber)"
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\Mac Driver]
+        "RetinaMode"="\(retinaValue)"
+        "LeftCommandIsCtrl"="N"
+        "RightCommandIsCtrl"="N"
+
+        [HKEY_CURRENT_USER\\Control Panel\\Desktop]
+        "LogPixels"=dword:\(dpiHex)
+        "FontSmoothing"="2"
+        "FontSmoothingType"=dword:00000002
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\Direct3D]
+        "MaxVersionGL"=dword:00040001
+        """
+
+        let tempRegURL = bottle.directoryURL.appendingPathComponent("strata-tuning.reg")
+        try regContent.write(to: tempRegURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: tempRegURL) }
+
+        onLog?("Applying Windows \(winVer.displayName) & Retina/DPI settings...\n")
+        let env = buildEnvironment(for: bottle, hardware: hardware, runtime: runtime)
+        _ = try await runner.run(
+            executableURL: wineBinary,
+            arguments: ["regedit", "/S", tempRegURL.path],
+            environment: env,
+            workingDirectory: bottle.directoryURL,
+            onOutput: onLog
+        )
+    }
+
+    /// Copies DXMT or DXVK translation DLLs into the bottle's `system32` and `syswow64` directories.
+    public func deployGraphicsBackend(
+        for bottle: Bottle,
+        onLog: (@Sendable (String) -> Void)? = nil
+    ) throws {
+        let fm = FileManager.default
+        let system32 = bottle.driveCURL.appendingPathComponent("windows/system32", isDirectory: true)
+        let syswow64 = bottle.driveCURL.appendingPathComponent("windows/syswow64", isDirectory: true)
+
+        let sourceRoot: URL?
+        switch bottle.settings.graphicsBackend {
+        case .dxmt:
+            let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt")
+            sourceRoot = fm.fileExists(atPath: StrataPaths.dxmtDirectory.path) ? StrataPaths.dxmtDirectory : bundled
+        case .dxvk:
+            let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk")
+            sourceRoot = fm.fileExists(atPath: StrataPaths.dxvkDirectory.path) ? StrataPaths.dxvkDirectory : bundled
+        case .d3dMetalUserSupplied:
+            sourceRoot = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/wine")
+        case .wineD3D:
+            sourceRoot = nil
+        }
+
+        guard let sourceRoot, fm.fileExists(atPath: sourceRoot.path) else {
+            return
+        }
+
+        let x64Candidate = fm.fileExists(atPath: sourceRoot.appendingPathComponent("x86_64-windows").path)
+            ? sourceRoot.appendingPathComponent("x86_64-windows")
+            : sourceRoot.appendingPathComponent("x64")
+        let x32Candidate = fm.fileExists(atPath: sourceRoot.appendingPathComponent("i386-windows").path)
+            ? sourceRoot.appendingPathComponent("i386-windows")
+            : sourceRoot.appendingPathComponent("x32")
+
+        let mappings: [(URL, URL)] = [
+            (x64Candidate, system32),
+            (x32Candidate, syswow64)
+        ]
+
+        for (srcDir, dstDir) in mappings {
+            guard fm.fileExists(atPath: srcDir.path), fm.fileExists(atPath: dstDir.path) else { continue }
+            let dlls = try fm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension.lowercased() == "dll" }
+            for dll in dlls {
+                let target = dstDir.appendingPathComponent(dll.lastPathComponent)
+                if fm.fileExists(atPath: target.path) {
+                    try fm.removeItem(at: target)
+                }
+                try fm.copyItem(at: dll, to: target)
+            }
+        }
+
+        onLog?("Deployed \(bottle.settings.graphicsBackend.displayName) translation libraries.\n")
+    }
+
+    // MARK: - Launching & Memory Reclamation
+
+    /// Runs a Windows `.exe` or `.msi` inside the bottle (for installers or synchronous commands).
+    public func runInstaller(
+        at fileURL: URL,
+        arguments: [String] = [],
+        in bottle: Bottle,
+        hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac(),
+        onLog: (@Sendable (String) -> Void)? = nil
+    ) async throws -> ProcessResult {
+        let status = await runtimeManager.inspectRuntime()
+        guard status.isRosettaReady else { throw RuntimeError.rosettaRequired }
+        guard let wineBinary = status.wineBinaryURL else { throw RuntimeError.wineMissing }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            throw BottleError.executableMissing(fileURL.path)
+        }
+
+        let env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+        let isMSI = fileURL.pathExtension.lowercased() == "msi"
+        let wineArgs = isMSI
+            ? ["msiexec", "/i", fileURL.path] + arguments
+            : [fileURL.path] + arguments
+
+        onLog?("Launching \(fileURL.lastPathComponent) inside \"\(bottle.name)\"...\n")
+        return try await runner.run(
+            executableURL: wineBinary,
+            arguments: wineArgs,
+            environment: env,
+            workingDirectory: fileURL.deletingLastPathComponent(),
+            onOutput: onLog
+        )
+    }
+
+    /// Launches an installed Windows app (or Steam game) asynchronously and updates `lastUsedAt`.
+    @discardableResult
+    public func launchApp(
+        _ app: WindowsApp,
+        in bottle: Bottle,
+        hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac()
+    ) async throws -> Int32 {
+        let status = await runtimeManager.inspectRuntime()
+        guard status.isRosettaReady else { throw RuntimeError.rosettaRequired }
+        guard let wineBinary = status.wineBinaryURL else { throw RuntimeError.wineMissing }
+
+        let exeURL = app.executableURL(in: bottle)
+        guard FileManager.default.fileExists(atPath: exeURL.path) else {
+            throw BottleError.executableMissing(exeURL.path)
+        }
+
+        var args = [exeURL.path] + app.arguments
+
+        // Apply M1 8GB Steam Lean Mode flags automatically when launching Steam.
+        let isSteam = app.relativeExecutablePath.lowercased().hasSuffix("steam.exe")
+        if isSteam && bottle.settings.steamLeanMode {
+            let leanFlags = ["-nochatui", "-nofriendsui", "-cef-disable-gpu-compositing"]
+            for flag in leanFlags where !args.contains(flag) {
+                args.append(flag)
+            }
+        }
+
+        let env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+        let pid = try await runner.launchDetached(
+            executableURL: wineBinary,
+            arguments: args,
+            environment: env,
+            workingDirectory: exeURL.deletingLastPathComponent()
+        )
+
+        var updated = bottle
+        updated.lastUsedAt = Date()
+        if let idx = updated.pinnedApps.firstIndex(where: { $0.id == app.id }) {
+            updated.pinnedApps[idx].lastLaunchedAt = Date()
+        }
+        try save(updated)
+
+        return pid
+    }
+
+    /// Cleanly terminates all Wine background processes in a bottle (`wineserver -k`),
+    /// immediately freeing 1–2 GB of unified RAM on 8GB M1 Macs.
+    public func reclaimMemory(for bottle: Bottle) async throws {
+        let status = await runtimeManager.inspectRuntime()
+        guard let server = status.wineServerURL else { return }
+        _ = try await runner.run(
+            executableURL: server,
+            arguments: ["-k"],
+            environment: ["WINEPREFIX": bottle.directoryURL.path]
+        )
+    }
+
+    /// Reclaims memory across every Strata bottle at once.
+    public func reclaimAllMemory() async {
+        guard let bottles = try? loadAllBottles() else { return }
+        for bottle in bottles {
+            try? await reclaimMemory(for: bottle)
+        }
+    }
+
+    /// Captures relative paths of `.exe` files inside `Program Files` and `Program Files (x86)`
+    /// so Strata can detect newly installed Windows apps after a user runs an `.exe`/`.msi` setup.
+    public func snapshotProgramExecutables(in bottle: Bottle) -> Set<String> {
+        let fm = FileManager.default
+        let roots = [
+            bottle.driveCURL.appendingPathComponent("Program Files", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)", isDirectory: true)
+        ]
+        var found: Set<String> = []
+        let driveCPath = bottle.driveCURL.standardizedFileURL.path + "/"
+
+        for root in roots where fm.fileExists(atPath: root.path) {
+            guard let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for case let fileURL as URL in enumerator {
+                guard fileURL.pathExtension.lowercased() == "exe" else { continue }
+                let name = fileURL.lastPathComponent.lowercased()
+                if name.contains("unins") || name.contains("setup") || name.contains("crash") || name.contains("updater") {
+                    continue
+                }
+                let full = fileURL.standardizedFileURL.path
+                if full.hasPrefix(driveCPath) {
+                    found.insert(String(full.dropFirst(driveCPath.count)))
+                }
+            }
+        }
+        return found
+    }
+}

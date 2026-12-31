@@ -1,0 +1,1852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Strata — Windows Apps. Native Mac Feel. €15/year</title>
+  <meta name="description" content="Run Windows work software, ERP tools, and Steam games natively on Apple Silicon Macs—from M1 8GB to M4 16GB—for €15 a year." />
+  <style>
+    :root {
+      --bg: #08090b;
+      --bg-elevated: #101216;
+      --bg-surface: #15181e;
+      --bg-glass: rgba(16, 18, 22, 0.72);
+      --text: #f3f5f8;
+      --text-secondary: #98a1b2;
+      --text-muted: #667085;
+      --hairline: rgba(255, 255, 255, 0.09);
+      --hairline-strong: rgba(255, 255, 255, 0.16);
+      --accent: #0a84ff;
+      --accent-hover: #3399ff;
+      --accent-soft: rgba(10, 132, 255, 0.14);
+      --success: #30d158;
+      --silver: #d4d9e2;
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 24px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      --container: 1120px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      overflow-x: hidden;
+    }
+
+    /* Subtle top ambient lighting — clean, editorial, no grid/neon */
+    .ambient-glow {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(65% 45% at 50% -10%, rgba(190, 210, 240, 0.08) 0%, rgba(8, 9, 11, 0) 70%),
+        radial-gradient(40% 35% at 85% 20%, rgba(10, 132, 255, 0.05) 0%, rgba(8, 9, 11, 0) 65%);
+    }
+
+    /* Scroll progress hairline */
+    .scroll-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 2px;
+      width: 0%;
+      background: var(--text);
+      opacity: 0.85;
+      z-index: 100;
+      transition: opacity 0.2s ease;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--container);
+      margin: 0 auto;
+      padding: 0 24px;
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Navigation */
+    .nav {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 50;
+      padding: 16px 0;
+      transition: background 0.3s ease, border-color 0.3s ease, padding 0.3s ease;
+      border-bottom: 1px solid transparent;
+    }
+
+    .nav.scrolled {
+      background: rgba(8, 9, 11, 0.82);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom-color: var(--hairline);
+      padding: 12px 0;
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: linear-gradient(160deg, #242934 0%, #12151b 100%);
+      border: 1px solid var(--hairline-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+    }
+
+    .nav-links a {
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      transition: color 0.2s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: none;
+      border-radius: 999px;
+      font-family: var(--font-sans);
+      font-weight: 500;
+      font-size: 14px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: transform 0.18s ease, background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      background: var(--text);
+      color: var(--bg);
+      padding: 11px 22px;
+    }
+
+    .btn-primary:hover {
+      background: #ffffff;
+    }
+
+    .btn-accent {
+      background: var(--accent);
+      color: #ffffff;
+      padding: 13px 26px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .btn-accent:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      border: 1px solid var(--hairline-strong);
+      padding: 13px 24px;
+      font-size: 15px;
+    }
+
+    .btn-ghost:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .btn-sm {
+      padding: 8px 16px;
+      font-size: 13px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 156px 0 96px;
+      text-align: center;
+      position: relative;
+    }
+
+    .hero-eyebrow {
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      margin-bottom: 18px;
+    }
+
+    .hero h1 {
+      font-size: clamp(44px, 7.2vw, 84px);
+      font-weight: 650;
+      line-height: 1.03;
+      letter-spacing: -0.042em;
+      max-width: 880px;
+      margin: 0 auto 24px;
+      color: var(--text);
+    }
+
+    .hero-sub {
+      font-size: clamp(17px, 2.2vw, 21px);
+      line-height: 1.5;
+      color: var(--text-secondary);
+      max-width: 640px;
+      margin: 0 auto 38px;
+      font-weight: 400;
+    }
+
+    .hero-cta-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 22px;
+    }
+
+    .hero-meta {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* Hero Scroll-Scrubbed 3D App Stage */
+    .hero-stage-wrap {
+      margin-top: 68px;
+      perspective: 1400px;
+    }
+
+    .hero-window {
+      max-width: 960px;
+      margin: 0 auto;
+      border-radius: 18px;
+      background: linear-gradient(180deg, #171a21 0%, #101217 100%);
+      border: 1px solid var(--hairline-strong);
+      box-shadow:
+        0 40px 100px rgba(0, 0, 0, 0.7),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      transform-origin: center top;
+      will-change: transform, opacity;
+    }
+
+    .win-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      background: rgba(255, 255, 255, 0.02);
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .traffic-lights {
+      display: flex;
+      gap: 7px;
+    }
+
+    .tl {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+    }
+    .tl-r { background: #ff5f57; }
+    .tl-y { background: #febc2e; }
+    .tl-g { background: #28c840; }
+
+    .win-title {
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+    }
+
+    .win-body {
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      min-height: 360px;
+      text-align: left;
+    }
+
+    .win-sidebar {
+      border-right: 1px solid var(--hairline);
+      padding: 18px 14px;
+      background: rgba(255, 255, 255, 0.015);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .win-nav-item {
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 3px;
+    }
+
+    .win-nav-item.active {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .win-ram-mini {
+      padding-top: 14px;
+      border-top: 1px solid var(--hairline);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .win-ram-bar {
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.08);
+      margin: 7px 0;
+      overflow: hidden;
+    }
+
+    .win-ram-fill {
+      height: 100%;
+      width: 44%;
+      background: var(--success);
+      border-radius: 99px;
+    }
+
+    .win-main {
+      padding: 22px 24px;
+    }
+
+    .win-main-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .win-main-head h3 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .win-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .app-card {
+      padding: 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--hairline);
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+
+    .app-card:hover {
+      background: rgba(255, 255, 255, 0.055);
+      transform: translateY(-2px);
+    }
+
+    .app-monogram {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 12px;
+    }
+
+    .app-name {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+
+    .app-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Sticky Scroll Choreography: The 3 Strata Layers */
+    .strata-story {
+      position: relative;
+      height: 280vh;
+      margin-top: 40px;
+    }
+
+    .strata-sticky {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    .strata-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.05fr;
+      gap: 56px;
+      align-items: center;
+      width: 100%;
+    }
+
+    .story-kicker {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 14px;
+    }
+
+    .story-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .story-step {
+      padding: 18px 20px;
+      border-radius: var(--radius-md);
+      border-left: 2px solid var(--hairline);
+      opacity: 0.34;
+      transform: translateX(0);
+      transition: opacity 0.35s ease, border-color 0.35s ease, background 0.35s ease, transform 0.35s ease;
+      cursor: pointer;
+    }
+
+    .story-step.active {
+      opacity: 1;
+      border-left-color: var(--text);
+      background: rgba(255, 255, 255, 0.03);
+      transform: translateX(6px);
+    }
+
+    .story-step-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .story-step h2 {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      margin-bottom: 6px;
+    }
+
+    .story-step p {
+      font-size: 14px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    /* 3D Isometric Glass Layers Canvas */
+    .layers-stage {
+      position: relative;
+      height: 440px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      perspective: 1200px;
+    }
+
+    .layer-plane {
+      position: absolute;
+      width: 310px;
+      height: 200px;
+      border-radius: 22px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border: 1px solid var(--hairline-strong);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 30px 70px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.18);
+      will-change: transform, opacity;
+      transition: border-color 0.3s ease;
+    }
+
+    .layer-top {
+      background: linear-gradient(145deg, rgba(240, 245, 255, 0.14) 0%, rgba(30, 36, 48, 0.84) 100%);
+      z-index: 3;
+    }
+
+    .layer-mid {
+      background: linear-gradient(145deg, rgba(10, 132, 255, 0.22) 0%, rgba(18, 25, 38, 0.88) 100%);
+      z-index: 2;
+    }
+
+    .layer-bot {
+      background: linear-gradient(145deg, rgba(48, 209, 88, 0.14) 0%, rgba(16, 20, 26, 0.9) 100%);
+      z-index: 1;
+    }
+
+    .layer-plane.highlight {
+      border-color: rgba(255, 255, 255, 0.42);
+    }
+
+    .layer-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--silver);
+    }
+
+    .layer-title {
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .layer-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* Section Defaults */
+    .section {
+      padding: 112px 0;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .section-header {
+      max-width: 680px;
+      margin-bottom: 56px;
+    }
+
+    .section-header h2 {
+      font-size: clamp(32px, 4.5vw, 52px);
+      font-weight: 650;
+      line-height: 1.08;
+      letter-spacing: -0.036em;
+      margin-bottom: 16px;
+    }
+
+    .section-header p {
+      font-size: 17px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    /* Reveal animation */
+    .reveal {
+      opacity: 0;
+      transform: translateY(26px);
+      transition: opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1), transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Work & Play Split Showcase */
+    .dual-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 24px;
+    }
+
+    .feature-panel {
+      padding: 36px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-elevated) 100%);
+      border: 1px solid var(--hairline);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 28px;
+    }
+
+    .panel-label {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+
+    .feature-panel h3 {
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      margin-bottom: 12px;
+    }
+
+    .feature-panel p {
+      font-size: 15px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    .spec-list {
+      list-style: none;
+      display: grid;
+      gap: 10px;
+      padding-top: 20px;
+      border-top: 1px solid var(--hairline);
+      font-size: 14px;
+      color: var(--silver);
+    }
+
+    .spec-list li {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .spec-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-secondary);
+      shrink: 0;
+    }
+
+    /* Hardware Calibration Interactive Panel */
+    .hw-panel {
+      border-radius: var(--radius-lg);
+      background: var(--bg-elevated);
+      border: 1px solid var(--hairline);
+      padding: 36px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+    }
+
+    .hw-toggle-bar {
+      display: inline-flex;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--hairline);
+      margin-bottom: 32px;
+    }
+
+    .hw-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 9px 20px;
+      border-radius: 999px;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    .hw-btn.active {
+      background: var(--text);
+      color: var(--bg);
+    }
+
+    .hw-metrics {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr;
+      gap: 40px;
+      align-items: center;
+    }
+
+    .hw-stat-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 24px;
+      padding-top: 24px;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .hw-stat-val {
+      font-size: 24px;
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      font-family: var(--font-mono);
+    }
+
+    .hw-stat-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .bar-compare {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .bar-item-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      margin-bottom: 8px;
+    }
+
+    .bar-track {
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Subscription & Pricing */
+    .pricing-top {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 20px;
+      margin-bottom: 44px;
+    }
+
+    .currency-pills {
+      display: inline-flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .curr-btn {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--hairline);
+      color: var(--text-secondary);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .curr-btn.active {
+      background: var(--text);
+      color: var(--bg);
+      border-color: var(--text);
+      font-weight: 600;
+    }
+
+    .pricing-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 24px;
+      align-items: stretch;
+    }
+
+    .price-card {
+      padding: 40px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(180deg, #181c24 0%, #111318 100%);
+      border: 1px solid var(--hairline-strong);
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255,255,255,0.1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 28px;
+    }
+
+    .price-big {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin: 12px 0 6px;
+    }
+
+    .price-amount {
+      font-size: clamp(46px, 6vw, 64px);
+      font-weight: 700;
+      letter-spacing: -0.045em;
+      line-height: 1;
+    }
+
+    .price-period {
+      font-size: 18px;
+      color: var(--text-secondary);
+    }
+
+    .price-sub {
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .compare-card {
+      padding: 36px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-elevated);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .compare-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    .compare-table th, .compare-table td {
+      padding: 13px 0;
+      text-align: left;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .compare-table th {
+      color: var(--text-muted);
+      font-weight: 500;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .compare-table td:last-child, .compare-table th:last-child {
+      text-align: right;
+    }
+
+    /* macOS DMG Download Card */
+    .dmg-card {
+      padding: 40px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(180deg, #161a22 0%, #101217 100%);
+      border: 1px solid var(--hairline-strong);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+    }
+
+    .dmg-file-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--hairline);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--silver);
+      margin-bottom: 18px;
+    }
+
+    .dmg-steps {
+      display: grid;
+      gap: 12px;
+    }
+
+    .dmg-step {
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .dmg-step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dmg-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 16px;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* Footer */
+    .footer {
+      padding: 56px 0 72px;
+      border-top: 1px solid var(--hairline);
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 20px;
+      align-items: center;
+    }
+
+    /* Subscription Checkout Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 460px;
+      border-radius: 22px;
+      background: #13161c;
+      border: 1px solid var(--hairline-strong);
+      box-shadow: 0 40px 100px rgba(0, 0, 0, 0.75);
+      padding: 28px;
+      animation: modalIn 0.22s ease-out;
+    }
+
+    @keyframes modalIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .modal-close {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .plan-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+
+    .plan-opt {
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--hairline);
+      background: rgba(255, 255, 255, 0.02);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--font-sans);
+    }
+
+    .plan-opt.selected {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .field {
+      margin-bottom: 14px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .field input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      background: #0b0d11;
+      border: 1px solid var(--hairline-strong);
+      color: var(--text);
+      font-size: 14px;
+      font-family: var(--font-sans);
+      outline: none;
+    }
+
+    .field input:focus {
+      border-color: var(--accent);
+    }
+
+    .license-box {
+      padding: 16px;
+      border-radius: 12px;
+      background: #0b0d11;
+      border: 1px solid var(--hairline-strong);
+      font-family: var(--font-mono);
+      font-size: 15px;
+      letter-spacing: 0.04em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 16px 0;
+    }
+
+    /* Responsive */
+    @media (max-width: 860px) {
+      .nav-links { display: none; }
+      .win-body { grid-template-columns: 1fr; }
+      .win-sidebar { display: none; }
+      .win-grid { grid-template-columns: repeat(2, 1fr); }
+      .strata-story { height: auto; padding: 72px 0; }
+      .strata-sticky { position: static; height: auto; }
+      .strata-grid { grid-template-columns: 1fr; gap: 36px; }
+      .layers-stage { height: 340px; }
+      .dual-grid, .hw-metrics, .pricing-grid, .dmg-card { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 520px) {
+      .win-grid { grid-template-columns: 1fr; }
+      .hw-stat-row { grid-template-columns: 1fr 1fr; }
+      .price-card, .compare-card, .feature-panel, .hw-panel, .dmg-card { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-glow"></div>
+  <div class="scroll-progress" id="scroll-progress"></div>
+
+  <!-- Navigation -->
+  <header class="nav" id="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f3f5f8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 12 12 17 22 12"></polyline>
+            <polyline points="2 17 12 22 22 17"></polyline>
+          </svg>
+        </span>
+        <span>Strata</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#architecture">How it works</a>
+        <a href="#work-and-play">Work &amp; Play</a>
+        <a href="#silicon">M1 &amp; M4</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#download">Download</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="./downloads/Strata-1.0.0-arm64.dmg" download="Strata-1.0.0-arm64.dmg" onclick="handleDmgDownload(event)">
+          Download .dmg
+        </a>
+        <button class="btn btn-primary btn-sm" id="nav-subscribe-btn" onclick="openCheckout('annual')">
+          Get Strata · <span class="js-price-annual">€15</span>/yr
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">Built for Apple Silicon · macOS 14+</div>
+        <h1>Windows apps.<br />Native Mac feel.</h1>
+        <p class="hero-sub">
+          Download Steam like on Windows, launch your PC games, and run company ERP or personal Windows software—smoothly on M1 8GB and M4 16GB Macs.
+        </p>
+
+        <div class="hero-cta-row">
+          <a class="btn btn-accent" id="hero-dmg-btn" href="./downloads/Strata-1.0.0-arm64.dmg" download="Strata-1.0.0-arm64.dmg" onclick="handleDmgDownload(event)">
+            Download for Mac (.dmg)
+          </a>
+          <button class="btn btn-ghost" id="hero-subscribe-btn" onclick="openCheckout('annual')">
+            Subscribe · <span class="js-price-annual">€15</span>/year
+          </button>
+        </div>
+        <div class="hero-meta">Strata-1.0.0-arm64.dmg · Includes 14-day free trial · 2 Macs per pass · Apple Silicon M1–M4</div>
+
+        <!-- Scroll-scrubbed 3D Hero Window -->
+        <div class="hero-stage-wrap">
+          <div class="hero-window" id="hero-window">
+            <div class="win-bar">
+              <div class="traffic-lights">
+                <span class="tl tl-r"></span>
+                <span class="tl tl-y"></span>
+                <span class="tl tl-g"></span>
+              </div>
+              <div class="win-title">Strata · Native SwiftUI · 34 MB Host RAM</div>
+              <div class="win-title">Apple Silicon</div>
+            </div>
+            <div class="win-body">
+              <div class="win-sidebar">
+                <div>
+                  <div class="win-nav-item active">Library</div>
+                  <div class="win-nav-item">Discover</div>
+                  <div class="win-nav-item">Containers</div>
+                  <div class="win-nav-item">Performance</div>
+                  <div class="win-nav-item">Strata Pass</div>
+                </div>
+                <div class="win-ram-mini">
+                  <div>Unified Memory</div>
+                  <div class="win-ram-bar"><div class="win-ram-fill"></div></div>
+                  <div style="font-family:var(--font-mono); font-size:11px;">Smooth · Auto-Reclaim On</div>
+                </div>
+              </div>
+              <div class="win-main">
+                <div class="win-main-head">
+                  <h3>Library</h3>
+                  <span style="font-size:12px; color:var(--text-secondary);">Steam + Work Containers</span>
+                </div>
+                <div class="win-grid">
+                  <div class="app-card">
+                    <div class="app-monogram" style="background:#2563eb;">ST</div>
+                    <div class="app-name">Steam</div>
+                    <div class="app-sub">DXMT · M1 Lean Mode</div>
+                  </div>
+                  <div class="app-card">
+                    <div class="app-monogram" style="background:#0ea5e9;">ER</div>
+                    <div class="app-name">Company ERP</div>
+                    <div class="app-sub">Win 11 · 144 DPI Retina</div>
+                  </div>
+                  <div class="app-card">
+                    <div class="app-monogram" style="background:#4f46e5;">HD</div>
+                    <div class="app-name">Hades</div>
+                    <div class="app-sub">Auto-synced · 11.2 GB</div>
+                  </div>
+                  <div class="app-card">
+                    <div class="app-monogram" style="background:#10b981;">N+</div>
+                    <div class="app-name">Notepad++</div>
+                    <div class="app-sub">Work Container</div>
+                  </div>
+                  <div class="app-card">
+                    <div class="app-monogram" style="background:#f59e0b;">HS</div>
+                    <div class="app-name">HeidiSQL</div>
+                    <div class="app-sub">Finance &amp; Ops</div>
+                  </div>
+                  <div class="app-card">
+                    <div class="app-monogram" style="background:#475569;">7Z</div>
+                    <div class="app-name">7-Zip</div>
+                    <div class="app-sub">Pinned to Mac Dock</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sticky Scroll-Driven 3D Layer Architecture -->
+    <section class="strata-story" id="architecture">
+      <div class="strata-sticky">
+        <div class="container">
+          <div class="strata-grid">
+            <div>
+              <div class="story-kicker">Scroll to inspect the stack</div>
+              <div class="story-steps">
+                <div class="story-step active" data-step="0" onclick="focusStep(0)">
+                  <div class="story-step-num">01 / APPLICATION LAYER</div>
+                  <h2>Drop any .exe, .msi, or Steam</h2>
+                  <p>Install Steam in one click or drop your company's Windows installer. Strata isolates every workflow in a clean container and creates native Mac Dock shortcuts.</p>
+                </div>
+                <div class="story-step" data-step="1" onclick="focusStep(1)">
+                  <div class="story-step-num">02 / STRATA TRANSLATION LAYER</div>
+                  <h2>DirectX to Metal, without a VM</h2>
+                  <p>Powered by open-source Wine, DXMT (DirectX 11 → Metal), DXVK, and MSync. No heavy Windows virtual machine eating half your SSD and RAM.</p>
+                </div>
+                <div class="story-step" data-step="2" onclick="focusStep(2)">
+                  <div class="story-step-num">03 / APPLE SILICON LAYER</div>
+                  <h2>Tuned for M1 8GB &amp; M4 16GB</h2>
+                  <p>Native SwiftUI takes ~34 MB of RAM. On 8GB Macs, Strata trims Steam's background browser helpers and reclaims idle Wine memory automatically.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live Scroll-Scrubbed Isometric Stack -->
+            <div class="layers-stage" id="layers-stage" aria-hidden="true">
+              <div class="layer-plane layer-top highlight" id="plane-top">
+                <div class="layer-tag">01 · Windows Apps &amp; Steam</div>
+                <div>
+                  <div class="layer-title">Steam, ERP, Office, .exe</div>
+                  <div class="layer-desc">Isolated C: drives · Native Dock &amp; Spotlight launch</div>
+                </div>
+              </div>
+              <div class="layer-plane layer-mid" id="plane-mid">
+                <div class="layer-tag">02 · Strata Engine</div>
+                <div>
+                  <div class="layer-title">Wine + DXMT + MSync</div>
+                  <div class="layer-desc">Real-time DirectX → Metal translation · Zero VM overhead</div>
+                </div>
+              </div>
+              <div class="layer-plane layer-bot" id="plane-bot">
+                <div class="layer-tag">03 · Apple Silicon</div>
+                <div>
+                  <div class="layer-title">M1 · M2 · M3 · M4 Metal</div>
+                  <div class="layer-desc">Unified memory calibrated · 34 MB native SwiftUI host</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Work & Play Dual Audience Section -->
+    <section class="section" id="work-and-play">
+      <div class="container">
+        <div class="section-header reveal">
+          <h2>Built for Steam nights.<br />And Monday morning work.</h2>
+          <p>Switch to a Mac without leaving behind your PC game library or the Windows software your company and personal life depend on.</p>
+        </div>
+
+        <div class="dual-grid">
+          <article class="feature-panel reveal">
+            <div>
+              <div class="panel-label">Gaming &amp; Steam</div>
+              <h3>Download Steam like Windows. Play in one click.</h3>
+              <p>Download the official Windows Steam installer directly—no APIs or pre-installed bloat. Open Steam, sign in, and download &amp; play your games just like on Windows.</p>
+            </div>
+            <ul class="spec-list">
+              <li><span class="spec-dot"></span>Direct official SteamSetup.exe install (no store APIs)</li>
+              <li><span class="spec-dot"></span>Download &amp; launch games directly inside Steam</li>
+              <li><span class="spec-dot"></span>Steam Lean Mode saves ~720 MB RAM on M1 8GB Macs</li>
+              <li><span class="spec-dot"></span>Optional Metal HUD for live FPS &amp; GPU memory</li>
+            </ul>
+          </article>
+
+          <article class="feature-panel reveal">
+            <div>
+              <div class="panel-label">Work, Finance &amp; Personal</div>
+              <h3>Run your company's Windows apps cleanly.</h3>
+              <p>Keep accounting tools, ERP clients, SQL managers, CAD viewers, and legacy utilities in crisp 144 DPI Retina containers—completely separated from your gaming setup.</p>
+            </div>
+            <ul class="spec-list">
+              <li><span class="spec-dot"></span>Drag-and-drop any .exe or .msi installer</li>
+              <li><span class="spec-dot"></span>Sharp Retina font smoothing for spreadsheets &amp; text</li>
+              <li><span class="spec-dot"></span>Native .app shortcuts in Spotlight &amp; macOS Dock</li>
+              <li><span class="spec-dot"></span>Offline Ed25519 license works on corporate networks</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- M1 8GB vs M4 16GB Hardware Calibration -->
+    <section class="section" id="silicon">
+      <div class="container">
+        <div class="section-header reveal">
+          <h2>Respects every megabyte<br />of unified memory.</h2>
+          <p>Strata inspects your Mac on launch and applies the exact graphics and memory profile your chip needs—whether it's an 8GB M1 Air or a 16GB M4 Air.</p>
+        </div>
+
+        <div class="hw-panel reveal">
+          <div class="hw-toggle-bar" role="tablist" aria-label="Mac Hardware Profile">
+            <button class="hw-btn active" id="hw-btn-m1" onclick="setHW('m1')">MacBook Air M1 · 8GB</button>
+            <button class="hw-btn" id="hw-btn-m4" onclick="setHW('m4')">MacBook Air M4 · 16GB</button>
+          </div>
+
+          <div class="hw-metrics">
+            <div>
+              <h3 id="hw-title" style="font-size:26px; font-weight:600; letter-spacing:-0.025em; margin-bottom:10px;">Compact 8GB Profile</h3>
+              <p id="hw-desc" style="font-size:15px; color:var(--text-secondary); line-height:1.6;">
+                Automatically activates Steam Lean Mode, DXMT with MetalFX spatial scaling, and background wineserver RAM reclamation so 8GB Macs stay fluid without swap thrashing.
+              </p>
+              <div class="hw-stat-row">
+                <div>
+                  <div class="hw-stat-val" id="hw-host-ram">34 MB</div>
+                  <div class="hw-stat-label">Strata host RAM</div>
+                </div>
+                <div>
+                  <div class="hw-stat-val" id="hw-savings">~720 MB</div>
+                  <div class="hw-stat-label" id="hw-savings-label">Steam RAM saved</div>
+                </div>
+                <div>
+                  <div class="hw-stat-val" id="hw-gfx">DXMT</div>
+                  <div class="hw-stat-label">Metal backend</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bar-compare">
+              <div>
+                <div class="bar-item-head">
+                  <span style="font-weight:600;">Strata (Native SwiftUI + Wine)</span>
+                  <span style="font-family:var(--font-mono); color:var(--success);" id="bar-strata-label">34 MB overhead</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" id="bar-strata" style="width: 6%; background: var(--success);"></div>
+                </div>
+              </div>
+
+              <div>
+                <div class="bar-item-head">
+                  <span style="color:var(--text-secondary);">Electron-based Wrapper Apps</span>
+                  <span style="font-family:var(--font-mono); color:var(--text-muted);">~420 MB overhead</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" style="width: 24%; background: #667085;"></div>
+                </div>
+              </div>
+
+              <div>
+                <div class="bar-item-head">
+                  <span style="color:var(--text-secondary);">Full Windows Virtual Machine (Parallels/VMware)</span>
+                  <span style="font-family:var(--font-mono); color:var(--text-muted);">4,096+ MB reserved</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" id="bar-vm" style="width: 88%; background: #475467;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Transparent €15/Year Subscription Section -->
+    <section class="section" id="pricing">
+      <div class="container">
+        <div class="pricing-top reveal">
+          <div class="section-header" style="margin-bottom:0;">
+            <h2>One simple pass.<br />Fair in every currency.</h2>
+            <p>Everything you expect from CrossOver—at a fraction of the price, with 2 Macs included.</p>
+          </div>
+
+          <div class="currency-pills" role="group" aria-label="Currency selector">
+            <button class="curr-btn active" onclick="setCurrency('EUR', this)">EUR €</button>
+            <button class="curr-btn" onclick="setCurrency('USD', this)">USD $</button>
+            <button class="curr-btn" onclick="setCurrency('GBP', this)">GBP £</button>
+            <button class="curr-btn" onclick="setCurrency('CAD', this)">CAD $</button>
+            <button class="curr-btn" onclick="setCurrency('AUD', this)">AUD $</button>
+            <button class="curr-btn" onclick="setCurrency('JPY', this)">JPY ¥</button>
+          </div>
+        </div>
+
+        <div class="pricing-grid reveal">
+          <div class="price-card">
+            <div>
+              <div class="panel-label" style="color:var(--accent);">Strata Pass · Annual</div>
+              <div class="price-big">
+                <span class="price-amount js-price-annual">€15</span>
+                <span class="price-period">/ year</span>
+              </div>
+              <div class="price-sub">
+                Just <strong class="js-price-monthly" style="color:var(--text);">€1.25/month</strong> · Includes 2 personal Macs · 14-day full free trial
+              </div>
+
+              <ul class="spec-list" style="margin-top:26px;">
+                <li><span class="spec-dot" style="background:var(--success);"></span>2 Macs per subscription (your M4 + a second Mac)</li>
+                <li><span class="spec-dot" style="background:var(--success);"></span>Install Steam or any Windows .exe / .msi directly (no APIs)</li>
+                <li><span class="spec-dot" style="background:var(--success);"></span>Unlimited Work, ERP, Finance &amp; Gaming containers</li>
+                <li><span class="spec-dot" style="background:var(--success);"></span>M1 8GB Compact Mode &amp; Menu Bar RAM reclaimer</li>
+                <li><span class="spec-dot" style="background:var(--success);"></span>All Wine, DXMT &amp; DXVK runtime updates included</li>
+              </ul>
+            </div>
+
+            <div style="display:flex; gap:12px; flex-wrap:wrap;">
+              <button class="btn btn-accent" style="flex:1;" id="pricing-subscribe-btn" onclick="openCheckout('annual')">
+                Subscribe for <span class="js-price-annual">€15</span>/year
+              </button>
+              <button class="btn btn-ghost" onclick="openCheckout('trial')">
+                Try 14 Days Free
+              </button>
+            </div>
+          </div>
+
+          <div class="compare-card">
+            <div>
+              <div class="panel-label">Why switch</div>
+              <h3 style="font-size:22px; font-weight:600; letter-spacing:-0.02em; margin-bottom:14px;">Strata vs. CrossOver</h3>
+              <table class="compare-table">
+                <thead>
+                  <tr>
+                    <th>Feature</th>
+                    <th>Strata</th>
+                    <th>CrossOver</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Annual price</td>
+                    <td style="font-weight:600; color:var(--success);" class="js-price-annual">€15/yr</td>
+                    <td style="color:var(--text-muted);" class="js-price-crossover">€74/yr</td>
+                  </tr>
+                  <tr>
+                    <td>Included Macs</td>
+                    <td style="font-weight:600;">2 Macs</td>
+                    <td style="color:var(--text-muted);">1 Mac</td>
+                  </tr>
+                  <tr>
+                    <td>M1 8GB Lean Mode</td>
+                    <td style="font-weight:600;">Built-in</td>
+                    <td style="color:var(--text-muted);">Manual</td>
+                  </tr>
+                  <tr>
+                    <td>Native SwiftUI UI</td>
+                    <td style="font-weight:600;">~34 MB RAM</td>
+                    <td style="color:var(--text-muted);">Legacy AppKit</td>
+                  </tr>
+                  <tr>
+                    <td>Offline License</td>
+                    <td style="font-weight:600;">Ed25519</td>
+                    <td style="color:var(--text-muted);">Account</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p style="font-size:12px; color:var(--text-muted);">
+              Built on commercially compliant open-source Wine (LGPL), DXMT (MIT), and DXVK (zlib). Zero hidden upsells.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Direct macOS .dmg Download Section -->
+    <section class="section" id="download">
+      <div class="container">
+        <div class="dmg-card reveal">
+          <div>
+            <div class="panel-label" style="color:var(--accent);">Direct macOS Installer</div>
+            <h2 style="font-size:clamp(28px, 3.8vw, 40px); font-weight:650; letter-spacing:-0.035em; line-height:1.1; margin-bottom:14px;">
+              Download Strata for Apple Silicon.
+            </h2>
+            <p style="font-size:15px; color:var(--text-secondary); line-height:1.6; margin-bottom:20px;">
+              Universal Apple Silicon disk image built for macOS 14 Sonoma &amp; macOS 15 Sequoia. Starts with a full 14-day free trial—activate your <span class="js-price-annual">€15</span>/year Strata Pass anytime inside the app.
+            </p>
+
+            <div class="dmg-file-pill">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Strata-1.0.0-arm64.dmg</span>
+              <span style="color:var(--text-muted);">· v1.0.0</span>
+            </div>
+
+            <div style="display:flex; gap:12px; flex-wrap:wrap;">
+              <a class="btn btn-accent" id="section-dmg-btn" href="./downloads/Strata-1.0.0-arm64.dmg" download="Strata-1.0.0-arm64.dmg" onclick="handleDmgDownload(event)">
+                Download Strata-1.0.0-arm64.dmg
+              </a>
+              <button class="btn btn-ghost" onclick="openCheckout('annual')">
+                Buy Strata Pass (<span class="js-price-annual">€15</span>/yr)
+              </button>
+            </div>
+
+            <div class="dmg-meta-row">
+              <span>Arch: arm64 (M1–M4)</span>
+              <span>OS: macOS 14.0+</span>
+              <span>Runtime: Wine + DXMT + DXVK</span>
+            </div>
+            <div id="dmg-download-status" style="margin-top:14px; font-size:13px; color:var(--success); display:none;"></div>
+          </div>
+
+          <div class="dmg-steps">
+            <div class="dmg-step">
+              <div class="dmg-step-num">1</div>
+              <div>
+                <div style="font-size:14px; font-weight:600; margin-bottom:2px;">Open Strata-1.0.0-arm64.dmg</div>
+                <div style="font-size:13px; color:var(--text-secondary);">Double-click the downloaded disk image and drag <strong>Strata.app</strong> into your <strong>Applications</strong> folder.</div>
+              </div>
+            </div>
+            <div class="dmg-step">
+              <div class="dmg-step-num">2</div>
+              <div>
+                <div style="font-size:14px; font-weight:600; margin-bottom:2px;">Auto-detects M1 8GB or M4 16GB</div>
+                <div style="font-size:13px; color:var(--text-secondary);">Strata calibrates DXMT, MSync, and Steam Lean Mode automatically for your exact Mac.</div>
+              </div>
+            </div>
+            <div class="dmg-step">
+              <div class="dmg-step-num">3</div>
+              <div>
+                <div style="font-size:14px; font-weight:600; margin-bottom:2px;">Install Steam or drop any .exe</div>
+                <div style="font-size:13px; color:var(--text-secondary);">Click <strong>Install Steam</strong> in Discover or drag any corporate `.exe`/`.msi` right into your Library.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <strong style="color:var(--text);">Strata</strong>
+        <span>© 2026 Strata Software · macOS 14+ Apple Silicon (M1–M4)</span>
+      </div>
+      <div>Open-source Wine, DXMT &amp; DXVK · Instant Ed25519 Activation</div>
+    </div>
+  </footer>
+
+  <!-- Interactive Subscription & License Checkout Modal -->
+  <div class="modal-backdrop" id="checkout-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modal-title" style="font-size:18px; font-weight:600; letter-spacing:-0.02em;">Get Strata Pass</h3>
+        <button class="modal-close" onclick="closeCheckout()">Close</button>
+      </div>
+
+      <div id="checkout-form-view">
+        <div class="plan-switch">
+          <button type="button" class="plan-opt selected" id="opt-annual" onclick="selectPlan('annual')">
+            <div style="font-size:13px; font-weight:600;">Annual Pass</div>
+            <div style="font-size:12px; color:var(--text-secondary);"><span class="js-price-annual">€15</span>/yr · 2 Macs</div>
+          </button>
+          <button type="button" class="plan-opt" id="opt-trial" onclick="selectPlan('trial')">
+            <div style="font-size:13px; font-weight:600;">14-Day Free Trial</div>
+            <div style="font-size:12px; color:var(--text-secondary);">Full access · €0 today</div>
+          </button>
+        </div>
+
+        <form id="checkout-form" onsubmit="completeCheckout(event)">
+          <div class="field">
+            <label for="checkout-email">Email for your license key &amp; receipt</label>
+            <input id="checkout-email" type="email" required placeholder="you@example.com" />
+          </div>
+
+          <div id="card-fields">
+            <div class="field">
+              <label for="checkout-card">Payment (Demo preview — no real charge)</label>
+              <input id="checkout-card" type="text" value="•••• •••• •••• 4242 · Apple Pay / Card" readonly style="color:var(--text-secondary);" />
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-accent" style="width:100%; margin-top:6px;" id="checkout-submit-btn">
+            Activate Strata Pass · <span class="js-price-annual">€15</span>/year
+          </button>
+          <p style="font-size:11px; color:var(--text-muted); text-align:center; margin-top:10px;">
+            Interactive checkout preview · Generates an offline Strata key you can test in the Mac app.
+          </p>
+        </form>
+      </div>
+
+      <div id="checkout-success-view" style="display:none;">
+        <div style="color:var(--success); font-size:13px; font-weight:600; margin-bottom:6px;">Activation Ready</div>
+        <h4 style="font-size:20px; font-weight:600; letter-spacing:-0.02em; margin-bottom:8px;">Welcome to Strata.</h4>
+        <p style="font-size:13px; color:var(--text-secondary);" id="success-subtitle">
+          Your Strata Pass covers 2 Macs. Paste this key inside Strata → Strata Pass:
+        </p>
+
+        <div class="license-box">
+          <span id="generated-key">STRATA-2026-MAC4-M18G</span>
+          <button type="button" class="btn btn-primary btn-sm" id="copy-key-btn" onclick="copyLicenseKey()">Copy</button>
+        </div>
+
+        <a class="btn btn-accent" style="width:100%;" href="./downloads/Strata-1.0.0-arm64.dmg" download="Strata-1.0.0-arm64.dmg" onclick="handleDmgDownload(event); closeCheckout();">
+          Download Strata-1.0.0-arm64.dmg
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const PRICING = {
+      EUR: { annual: '€15', monthly: '€1.25/month', crossover: '€74/yr' },
+      USD: { annual: '$15', monthly: '$1.25/month', crossover: '$74/yr' },
+      GBP: { annual: '£13', monthly: '£1.08/month', crossover: '£64/yr' },
+      CAD: { annual: 'CA$21', monthly: 'CA$1.75/month', crossover: 'CA$104/yr' },
+      AUD: { annual: 'A$24', monthly: 'A$2.00/month', crossover: 'A$114/yr' },
+      JPY: { annual: '¥2,400', monthly: '¥200/month', crossover: '¥11,500/yr' }
+    };
+
+    const HW_DATA = {
+      m1: {
+        title: 'Compact 8GB Profile',
+        desc: 'Automatically activates Steam Lean Mode, DXMT with MetalFX spatial scaling, and background wineserver RAM reclamation so 8GB M1 Macs stay fluid without swap thrashing.',
+        hostRam: '34 MB',
+        savings: '~720 MB',
+        savingsLabel: 'Steam RAM saved',
+        gfx: 'DXMT',
+        strataBar: '6%',
+        vmBar: '92%'
+      },
+      m4: {
+        title: 'Balanced 16GB Profile',
+        desc: 'Unlocks full Retina DPI rendering, expanded Metal shader caches, and simultaneous Gaming + Work containers on your 16GB M4 MacBook Air.',
+        hostRam: '34 MB',
+        savings: '11 GB',
+        savingsLabel: 'App RAM budget',
+        gfx: 'DXMT+',
+        strataBar: '4%',
+        vmBar: '55%'
+      }
+    };
+
+    let currentCurrency = 'EUR';
+    let currentPlan = 'annual';
+
+    // Currency switcher
+    function setCurrency(code, btn) {
+      currentCurrency = code;
+      document.querySelectorAll('.curr-btn').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const p = PRICING[code];
+      document.querySelectorAll('.js-price-annual').forEach(el => el.textContent = p.annual);
+      document.querySelectorAll('.js-price-monthly').forEach(el => el.textContent = p.monthly);
+      document.querySelectorAll('.js-price-crossover').forEach(el => el.textContent = p.crossover);
+      updateCheckoutButton();
+    }
+
+    // Hardware profile switcher
+    function setHW(key) {
+      const d = HW_DATA[key];
+      document.getElementById('hw-btn-m1').classList.toggle('active', key === 'm1');
+      document.getElementById('hw-btn-m4').classList.toggle('active', key === 'm4');
+      document.getElementById('hw-title').textContent = d.title;
+      document.getElementById('hw-desc').textContent = d.desc;
+      document.getElementById('hw-host-ram').textContent = d.hostRam;
+      document.getElementById('hw-savings').textContent = d.savings;
+      document.getElementById('hw-savings-label').textContent = d.savingsLabel;
+      document.getElementById('hw-gfx').textContent = d.gfx;
+      document.getElementById('bar-strata').style.width = d.strataBar;
+      document.getElementById('bar-vm').style.width = d.vmBar;
+    }
+
+    // Checkout modal
+    function openCheckout(plan) {
+      selectPlan(plan || 'annual');
+      document.getElementById('checkout-form-view').style.display = 'block';
+      document.getElementById('checkout-success-view').style.display = 'none';
+      document.getElementById('checkout-modal').classList.add('open');
+      setTimeout(() => document.getElementById('checkout-email').focus(), 60);
+    }
+
+    function closeCheckout() {
+      document.getElementById('checkout-modal').classList.remove('open');
+    }
+
+    function selectPlan(plan) {
+      currentPlan = plan;
+      document.getElementById('opt-annual').classList.toggle('selected', plan === 'annual');
+      document.getElementById('opt-trial').classList.toggle('selected', plan === 'trial');
+      document.getElementById('card-fields').style.display = plan === 'annual' ? 'block' : 'none';
+      updateCheckoutButton();
+    }
+
+    function updateCheckoutButton() {
+      const btn = document.getElementById('checkout-submit-btn');
+      const p = PRICING[currentCurrency];
+      btn.textContent = currentPlan === 'annual'
+        ? `Activate Strata Pass · ${p.annual}/year`
+        : 'Start 14-Day Free Trial · €0 today';
+    }
+
+    function randomSeg() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let out = '';
+      for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    function completeCheckout(e) {
+      e.preventDefault();
+      const email = document.getElementById('checkout-email').value.trim();
+      const key = `STRATA-${randomSeg()}-${randomSeg()}-${randomSeg()}`;
+      document.getElementById('generated-key').textContent = key;
+      document.getElementById('success-subtitle').textContent =
+        currentPlan === 'annual'
+          ? `Sent receipt to ${email}. Your Strata Pass (${PRICING[currentCurrency].annual}/yr) covers 2 Macs. Paste this key in Strata → Strata Pass:`
+          : `Started 14-day full trial for ${email}. Paste this trial key in Strata → Strata Pass:`;
+      document.getElementById('checkout-form-view').style.display = 'none';
+      document.getElementById('checkout-success-view').style.display = 'block';
+    }
+
+    function handleDmgDownload(e) {
+      const status = document.getElementById('dmg-download-status');
+      if (status) {
+        status.style.display = 'block';
+        status.textContent = 'Downloading Strata-1.0.0-arm64.dmg — open the .dmg and drag Strata.app to Applications.';
+      }
+      // In local artifact iframe preview (file:// or srcdoc), scroll smoothly to #download instead of failing on relative path
+      if (window.location.protocol === 'file:' || window.location.protocol === 'about:' || window.location.origin === 'null') {
+        e.preventDefault();
+        const section = document.getElementById('download');
+        if (section) section.scrollIntoView({ behavior: 'smooth' });
+        if (status) {
+          status.textContent = 'Preview mode: Build Strata-1.0.0-arm64.dmg on your Mac with ./Scripts/build-dmg.sh (auto-copied to Website/downloads/).';
+        }
+      }
+    }
+
+    function copyLicenseKey() {
+      const key = document.getElementById('generated-key').textContent;
+      if (navigator.clipboard) navigator.clipboard.writeText(key).catch(() => {});
+      const btn = document.getElementById('copy-key-btn');
+      btn.textContent = 'Copied';
+      setTimeout(() => btn.textContent = 'Copy', 1800);
+    }
+
+    document.getElementById('checkout-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'checkout-modal') closeCheckout();
+    });
+
+    // Clickable step override on mobile / desktop
+    function focusStep(idx) {
+      updateLayerVisuals(idx / 2);
+    }
+
+    // Scroll Choreography Engine (60/120fps rAF loop)
+    const navbar = document.getElementById('navbar');
+    const progressEl = document.getElementById('scroll-progress');
+    const heroWindow = document.getElementById('hero-window');
+    const storySection = document.getElementById('architecture');
+    const planeTop = document.getElementById('plane-top');
+    const planeMid = document.getElementById('plane-mid');
+    const planeBot = document.getElementById('plane-bot');
+    const storySteps = Array.from(document.querySelectorAll('.story-step'));
+
+    function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
+
+    function updateLayerVisuals(progress) {
+      // progress in [0, 1] across the sticky architecture section
+      const stepIdx = progress < 0.34 ? 0 : progress < 0.68 ? 1 : 2;
+      storySteps.forEach((el, i) => el.classList.toggle('active', i === stepIdx));
+
+      // Spread increases smoothly from stacked -> exploded -> focused
+      const spread = 46 + Math.sin(progress * Math.PI) * 58;
+      const rotX = 56 - progress * 10;
+      const rotZ = -26 + progress * 12;
+
+      const topOffset = -spread + (stepIdx === 0 ? -12 : 0);
+      const midOffset = 0;
+      const botOffset = spread + (stepIdx === 2 ? 12 : 0);
+
+      planeTop.style.transform = `translateY(${topOffset}px) rotateX(${rotX}deg) rotateZ(${rotZ}deg) scale(${stepIdx === 0 ? 1.04 : 0.96})`;
+      planeMid.style.transform = `translateY(${midOffset}px) rotateX(${rotX}deg) rotateZ(${rotZ}deg) scale(${stepIdx === 1 ? 1.04 : 0.96})`;
+      planeBot.style.transform = `translateY(${botOffset}px) rotateX(${rotX}deg) rotateZ(${rotZ}deg) scale(${stepIdx === 2 ? 1.04 : 0.96})`;
+
+      planeTop.classList.toggle('highlight', stepIdx === 0);
+      planeMid.classList.toggle('highlight', stepIdx === 1);
+      planeBot.classList.toggle('highlight', stepIdx === 2);
+    }
+
+    let ticking = false;
+    function onScrollFrame() {
+      ticking = false;
+      const y = window.scrollY;
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const pct = docHeight > 0 ? clamp((y / docHeight) * 100, 0, 100) : 0;
+
+      progressEl.style.width = `${pct}%`;
+      navbar.classList.toggle('scrolled', y > 24);
+
+      // 1. Hero 3D window tilt-to-flat scrub
+      const heroProgress = clamp(y / 520, 0, 1);
+      const tiltX = (1 - heroProgress) * 14;
+      const scale = 0.94 + heroProgress * 0.06;
+      heroWindow.style.transform = `rotateX(${tiltX.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+
+      // 2. Sticky 3-layer stack scrub
+      const rect = storySection.getBoundingClientRect();
+      const scrollable = Math.max(1, storySection.offsetHeight - window.innerHeight);
+      const storyProgress = clamp(-rect.top / scrollable, 0, 1);
+      updateLayerVisuals(storyProgress);
+    }
+
+    window.addEventListener('scroll', () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(onScrollFrame);
+      }
+    }, { passive: true });
+
+    // IntersectionObserver for smooth scroll reveals
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('visible');
+        }
+      });
+    }, { threshold: 0.12 });
+
+    document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+
+    // Initial render
+    onScrollFrame();
+  </script>
+</body>
+</html>

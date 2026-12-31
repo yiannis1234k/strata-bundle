@@ -1,0 +1,356 @@
+import Foundation
+
+/// Health report of the Strata translation stack (Rosetta 2, Wine, DXMT, DXVK, optional user D3DMetal).
+public struct RuntimeStatus: Equatable, Sendable {
+    public let isRosettaReady: Bool
+    public let wineBinaryURL: URL?
+    public let wineServerURL: URL?
+    public let wineVersion: String?
+    public let isDXMTInstalled: Bool
+    public let isDXVKInstalled: Bool
+    public let isUserD3DMetalInstalled: Bool
+
+    public var isCoreReady: Bool {
+        isRosettaReady && wineBinaryURL != nil && wineServerURL != nil
+    }
+
+    public var isFullyReady: Bool {
+        isCoreReady && isDXMTInstalled && isDXVKInstalled
+    }
+
+    public var missingComponents: [String] {
+        var list: [String] = []
+        if !isRosettaReady { list.append("Rosetta 2") }
+        if wineBinaryURL == nil { list.append("Wine Engine") }
+        if !isDXMTInstalled { list.append("DXMT Metal Layer") }
+        if !isDXVKInstalled { list.append("DXVK") }
+        return list
+    }
+}
+
+public enum RuntimeError: LocalizedError, Sendable {
+    case wineMissing
+    case rosettaRequired
+    case invalidD3DMetalBundle
+    case downloadFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .wineMissing:
+            return "Strata Engine is not set up yet. Click \"Set Up Engine\" in Strata to download Rosetta 2, Wine, and DXMT automatically."
+        case .rosettaRequired:
+            return "Rosetta 2 is required on Apple Silicon Macs to translate x86-64 Windows apps."
+        case .invalidD3DMetalBundle:
+            return "The selected folder does not contain a valid D3DMetal library (libd3dshared.dylib)."
+        case .downloadFailed(let component):
+            return "Could not download \(component). Check your internet connection and try again."
+        }
+    }
+}
+
+private struct GitHubRelease: Decodable {
+    struct Asset: Decodable {
+        let name: String
+        let browser_download_url: String
+    }
+    let tag_name: String
+    let assets: [Asset]
+}
+
+/// Discovers, verifies, and automatically installs the open-source Strata translation stack
+/// (Rosetta 2, Wine, DXMT, and DXVK) directly inside the app — zero Terminal required.
+public actor RuntimeManager {
+    private let runner: ProcessRunner
+
+    public init(runner: ProcessRunner = ProcessRunner()) {
+        self.runner = runner
+    }
+
+    /// Probes the app bundle, ~/Library/Application Support/Strata/Runtime, and common macOS Wine paths.
+    public func inspectRuntime() async -> RuntimeStatus {
+        let fm = FileManager.default
+        let hw = HardwareProfiler.detectCurrentMac()
+
+        let candidateWineRoots: [URL] = [
+            // 1. Bundled directly inside Strata.app/Contents/Resources/Runtime/wine (self-contained DMG builds)
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/wine"),
+            // 2. Strata-managed runtime in Application Support (downloaded in-app)
+            StrataPaths.wineDirectory,
+            // 3. System / Homebrew fallback paths
+            URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine"),
+            URL(fileURLWithPath: "/Applications/Wine Crossover.app/Contents/Resources/wine"),
+            URL(fileURLWithPath: "/opt/homebrew/opt/wine-stable"),
+            URL(fileURLWithPath: "/usr/local/opt/wine-stable")
+        ]
+
+        var foundWine: URL?
+        var foundServer: URL?
+
+        for root in candidateWineRoots {
+            let bin = root.appendingPathComponent("bin")
+            let wine64 = bin.appendingPathComponent("wine64")
+            let wine = bin.appendingPathComponent("wine")
+            let server = bin.appendingPathComponent("wineserver")
+
+            if fm.isExecutableFile(atPath: wine64.path), fm.isExecutableFile(atPath: server.path) {
+                foundWine = wine64
+                foundServer = server
+                break
+            } else if fm.isExecutableFile(atPath: wine.path), fm.isExecutableFile(atPath: server.path) {
+                foundWine = wine
+                foundServer = server
+                break
+            }
+        }
+
+        var wineVersion: String?
+        if let foundWine {
+            if let result = try? await runner.run(executableURL: foundWine, arguments: ["--version"]),
+               result.succeeded {
+                wineVersion = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        let bundledDXMTNew = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt/x86_64-windows/d3d11.dll")
+        let bundledDXMTOld = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt/x64/d3d11.dll")
+        let bundledDXVK = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk/x64/d3d11.dll")
+        let dxmtNew = StrataPaths.dxmtDirectory.appendingPathComponent("x86_64-windows/d3d11.dll")
+        let dxmtOld = StrataPaths.dxmtDirectory.appendingPathComponent("x64/d3d11.dll")
+        let dxvkX64 = StrataPaths.dxvkDirectory.appendingPathComponent("x64/d3d11.dll")
+        let userD3DM = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external/libd3dshared.dylib")
+
+        let dxmtReady = fm.fileExists(atPath: dxmtNew.path)
+            || fm.fileExists(atPath: dxmtOld.path)
+            || fm.fileExists(atPath: bundledDXMTNew.path)
+            || fm.fileExists(atPath: bundledDXMTOld.path)
+
+        return RuntimeStatus(
+            isRosettaReady: hw.isRosettaInstalled,
+            wineBinaryURL: foundWine,
+            wineServerURL: foundServer,
+            wineVersion: wineVersion,
+            isDXMTInstalled: dxmtReady,
+            isDXVKInstalled: fm.fileExists(atPath: dxvkX64.path) || fm.fileExists(atPath: bundledDXVK.path),
+            isUserD3DMetalInstalled: fm.fileExists(atPath: userD3DM.path)
+        )
+    }
+
+    /// One-click in-app setup: installs Rosetta 2, Wine, DXMT, and DXVK automatically without Terminal.
+    public func bootstrapFullRuntime(
+        onProgress: (@Sendable (String, Double) -> Void)? = nil,
+        onLog: (@Sendable (String) -> Void)? = nil
+    ) async throws -> RuntimeStatus {
+        try StrataPaths.ensureBaseDirectoriesExist()
+        var status = await inspectRuntime()
+
+        // 1. Rosetta 2 (required on Apple Silicon)
+        if !status.isRosettaReady {
+            onProgress?("Installing Rosetta 2 (Apple Silicon x64 layer)...", 0.12)
+            onLog?("Installing Rosetta 2 via Apple softwareupdate...\n")
+            try await installRosetta(onLog: onLog)
+        } else {
+            onLog?("[OK] Rosetta 2 is already installed.\n")
+        }
+
+        // 2. Open-source Wine Engine (self-contained macOS tarball from Gcenx macOS Wine builds)
+        if status.wineBinaryURL == nil {
+            onProgress?("Downloading Strata Wine Engine...", 0.35)
+            try await installWineRuntime(onLog: onLog)
+        } else {
+            onLog?("[OK] Wine Engine is ready.\n")
+        }
+
+        // 3. DXMT (DirectX 11 -> Metal native)
+        if !status.isDXMTInstalled {
+            onProgress?("Downloading DXMT (DirectX 11 → Metal)...", 0.68)
+            try await installGitHubTarball(
+                repo: "3Shain/dxmt",
+                assetMatcher: { $0.hasSuffix(".tar.gz") },
+                destination: StrataPaths.dxmtDirectory,
+                componentName: "DXMT",
+                onLog: onLog
+            )
+        } else {
+            onLog?("[OK] DXMT Metal Layer is ready.\n")
+        }
+
+        // 4. DXVK (DirectX 9/10/11 -> Vulkan/MoltenVK)
+        if !status.isDXVKInstalled {
+            onProgress?("Downloading DXVK...", 0.88)
+            try await installGitHubTarball(
+                repo: "doitsujin/dxvk",
+                assetMatcher: { $0.contains("dxvk-") && $0.hasSuffix(".tar.gz") },
+                destination: StrataPaths.dxvkDirectory,
+                componentName: "DXVK",
+                onLog: onLog
+            )
+        } else {
+            onLog?("[OK] DXVK is ready.\n")
+        }
+
+        onProgress?("Strata Engine Ready", 1.0)
+        status = await inspectRuntime()
+        return status
+    }
+
+    /// Triggers Apple's built-in non-interactive Rosetta 2 installer on Apple Silicon Macs.
+    public func installRosetta(onLog: (@Sendable (String) -> Void)? = nil) async throws {
+        let result = try await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/sbin/softwareupdate"),
+            arguments: ["--install-rosetta", "--agree-to-license"],
+            onOutput: onLog
+        )
+        guard result.succeeded else {
+            throw ProcessRunnerError.nonZeroExit(
+                command: "softwareupdate --install-rosetta",
+                code: result.exitCode,
+                stderr: result.stderr
+            )
+        }
+    }
+
+    /// Downloads a self-contained macOS Wine runtime archive (no Homebrew required).
+    private func installWineRuntime(onLog: (@Sendable (String) -> Void)? = nil) async throws {
+        let fm = FileManager.default
+
+        // Fast path: if Wine Stable.app is already installed on the Mac, copy it cleanly.
+        let systemWine = URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine")
+        if fm.fileExists(atPath: systemWine.path) {
+            if fm.fileExists(atPath: StrataPaths.wineDirectory.path) {
+                try fm.removeItem(at: StrataPaths.wineDirectory)
+            }
+            try fm.copyItem(at: systemWine, to: StrataPaths.wineDirectory)
+            onLog?("Copied local macOS Wine runtime into Strata.\n")
+            return
+        }
+
+        // Direct self-contained download from Gcenx's official macOS Wine releases (LGPL)
+        onLog?("Fetching latest macOS Wine runtime release...\n")
+        let release = try await fetchLatestGitHubRelease(repo: "Gcenx/macOS_Wine_builds")
+        guard let asset = release.assets.first(where: {
+            $0.name.lowercased().contains("wine-stable") && $0.name.hasSuffix(".tar.xz")
+        }) ?? release.assets.first(where: { $0.name.hasSuffix(".tar.xz") || $0.name.hasSuffix(".tar.gz") }),
+              let downloadURL = URL(string: asset.browser_download_url) else {
+            throw RuntimeError.downloadFailed("Wine Engine")
+        }
+
+        onLog?("Downloading \(asset.name)...\n")
+        let (tempArchive, response) = try await URLSession.shared.download(from: downloadURL)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw RuntimeError.downloadFailed("Wine Engine")
+        }
+
+        let stagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-extract-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        onLog?("Extracting Wine runtime...\n")
+        let tarResult = try await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
+            arguments: ["-xf", tempArchive.path, "-C", stagingDir.path],
+            onOutput: onLog
+        )
+        guard tarResult.succeeded else {
+            throw RuntimeError.downloadFailed("Wine extraction")
+        }
+
+        // Locate the extracted `wine` directory containing `bin/wine` or `bin/wine64`
+        let wineRoot = findWineRoot(inside: stagingDir) ?? stagingDir
+        if fm.fileExists(atPath: StrataPaths.wineDirectory.path) {
+            try fm.removeItem(at: StrataPaths.wineDirectory)
+        }
+        try fm.moveItem(at: wineRoot, to: StrataPaths.wineDirectory)
+
+        // Strip macOS Gatekeeper quarantine flag so Wine executes cleanly
+        _ = try? await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/xattr"),
+            arguments: ["-dr", "com.apple.quarantine", StrataPaths.wineDirectory.path]
+        )
+        onLog?("Strata Wine Engine installed.\n")
+    }
+
+    private func installGitHubTarball(
+        repo: String,
+        assetMatcher: (String) -> Bool,
+        destination: URL,
+        componentName: String,
+        onLog: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        let fm = FileManager.default
+        let release = try await fetchLatestGitHubRelease(repo: repo)
+        guard let asset = release.assets.first(where: { assetMatcher($0.name) }),
+              let downloadURL = URL(string: asset.browser_download_url) else {
+            throw RuntimeError.downloadFailed(componentName)
+        }
+
+        onLog?("Downloading \(asset.name)...\n")
+        let (tempArchive, response) = try await URLSession.shared.download(from: downloadURL)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw RuntimeError.downloadFailed(componentName)
+        }
+
+        if fm.fileExists(atPath: destination.path) {
+            try fm.removeItem(at: destination)
+        }
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+
+        let tarResult = try await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
+            arguments: ["-xzf", tempArchive.path, "-C", destination.path, "--strip-components=1"],
+            onOutput: onLog
+        )
+        guard tarResult.succeeded else {
+            throw RuntimeError.downloadFailed(componentName)
+        }
+        onLog?("\(componentName) \(release.tag_name) installed.\n")
+    }
+
+    private func fetchLatestGitHubRelease(repo: String) async throws -> GitHubRelease {
+        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
+            throw RuntimeError.downloadFailed(repo)
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Strata-macOS/1.0", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw RuntimeError.downloadFailed(repo)
+        }
+        return try JSONDecoder().decode(GitHubRelease.self, from: data)
+    }
+
+    private func findWineRoot(inside directory: URL) -> URL? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        for case let url as URL in enumerator {
+            if url.lastPathComponent == "bin" {
+                let wine64 = url.appendingPathComponent("wine64")
+                let wine = url.appendingPathComponent("wine")
+                if fm.isExecutableFile(atPath: wine64.path) || fm.isExecutableFile(atPath: wine.path) {
+                    return url.deletingLastPathComponent()
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Lets advanced users import their own locally downloaded Apple Game Porting Toolkit D3DMetal
+    /// without Strata commercially redistributing Apple's binaries.
+    public func importUserD3DMetal(from sourceDirectory: URL) throws {
+        let fm = FileManager.default
+        let expectedLib = sourceDirectory.appendingPathComponent("lib/external/libd3dshared.dylib")
+        guard fm.fileExists(atPath: expectedLib.path) else {
+            throw RuntimeError.invalidD3DMetalBundle
+        }
+
+        let target = StrataPaths.userD3DMetalDirectory
+        if fm.fileExists(atPath: target.path) {
+            try fm.removeItem(at: target)
+        }
+        try fm.copyItem(at: sourceDirectory, to: target)
+    }
+}
