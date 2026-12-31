@@ -40,14 +40,14 @@ struct LoginView: View {
                         .tracking(-0.8)
                         .lineSpacing(2)
 
-                    Text("Install Steam, company ERP tools, or any Windows .exe — zero VMs, zero store APIs, tuned from M1 8GB to M4 16GB.")
+                    Text("Install Steam, company ERP tools, or any Windows .exe — zero VMs, zero store APIs. Built for M-Series Macs, even with just 8GB RAM.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    LoginHighlightRow(icon: "bolt.fill", text: "Native SwiftUI (~34 MB RAM) — built for M1 8GB & M4 16GB")
+                    LoginHighlightRow(icon: "bolt.fill", text: "Built for M-Series. Even with just 8GB RAM (~34 MB native host)")
                     LoginHighlightRow(icon: "shippingbox.fill", text: "Clean isolated containers — zero pre-installed bloat")
                     LoginHighlightRow(icon: "checkmark.seal.fill", text: "\(store.pricing.formattedAnnualPrice)/year for 2 Macs · 14-day free trial")
                 }

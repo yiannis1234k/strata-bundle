@@ -66,8 +66,8 @@ struct PerformanceView: View {
 
                         Text(
                             store.hardware.tier == .compact8GB
-                                ? "Tip for 8GB M1 Macs: Keep Steam Lean Mode on and close Chrome tabs before launching 3D games."
-                                : "Your \(store.hardware.totalMemoryGB)GB Mac has generous headroom for Steam + DXMT and business containers simultaneously."
+                                ? "Optimized for 8GB M-Series Macs: Steam Lean Mode and auto RAM reclaim keep your Mac smooth without swap lag."
+                                : "Your \(store.hardware.totalMemoryGB)GB M-Series Mac has generous headroom for Steam + DXMT and business containers simultaneously."
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -119,7 +119,7 @@ struct PerformanceView: View {
 
                     RuntimeRow(
                         name: "DXMT (DirectX 11 → Metal Native)",
-                        detail: store.runtimeStatus?.isDXMTInstalled == true ? "Active — lowest memory overhead for M1 8GB & M4" : "Installed automatically with Strata Engine",
+                        detail: store.runtimeStatus?.isDXMTInstalled == true ? "Active — lowest memory overhead for M-Series Macs (even 8GB RAM)" : "Installed automatically with Strata Engine",
                         isReady: store.runtimeStatus?.isDXMTInstalled == true,
                         actionTitle: nil,
                         action: {}

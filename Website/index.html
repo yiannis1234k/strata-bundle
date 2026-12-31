@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Strata — Windows Apps. Native Mac Feel. €15/year</title>
-  <meta name="description" content="Run Windows work software, ERP tools, and Steam games natively on Apple Silicon Macs—from M1 8GB to M4 16GB—for €15 a year." />
+  <meta name="description" content="Run Windows work software, ERP tools, and Steam games natively on Apple Silicon Macs—even with just 8GB RAM on any M-Series Mac—for €15 a year." />
   <style>
     :root {
       --bg: #08090b;
@@ -1111,7 +1111,7 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="#architecture">How it works</a>
         <a href="#work-and-play">Work &amp; Play</a>
-        <a href="#silicon">M1 &amp; M4</a>
+        <a href="#silicon">M-Series</a>
         <a href="#pricing">Pricing</a>
         <a href="#download">Download</a>
       </nav>
@@ -1134,7 +1134,7 @@
         <div class="hero-eyebrow">Built for Apple Silicon · macOS 14+</div>
         <h1>Windows apps.<br />Native Mac feel.</h1>
         <p class="hero-sub">
-          Download Steam like on Windows, launch your PC games, and run company ERP or personal Windows software—smoothly on M1 8GB and M4 16GB Macs.
+          Download Steam like on Windows, launch your PC games, and run company ERP or personal Windows software—built for M-Series Macs, even with just 8GB RAM.
         </p>
 
         <div class="hero-cta-row">
@@ -1145,7 +1145,7 @@
             Subscribe · <span class="js-price-annual">€15</span>/year
           </button>
         </div>
-        <div class="hero-meta">Strata-1.0.0-arm64.dmg · Includes 14-day free trial · 2 Macs per pass · Apple Silicon M1–M4</div>
+        <div class="hero-meta">Strata-1.0.0-arm64.dmg · Includes 14-day free trial · 2 Macs per pass · Every M-Series Mac · Even 8GB RAM</div>
 
         <!-- Scroll-scrubbed 3D Hero Window -->
         <div class="hero-stage-wrap">
@@ -1183,7 +1183,7 @@
                   <div class="app-card">
                     <div class="app-monogram" style="background:#2563eb;">ST</div>
                     <div class="app-name">Steam</div>
-                    <div class="app-sub">DXMT · M1 Lean Mode</div>
+                    <div class="app-sub">DXMT · 8GB Lean Mode</div>
                   </div>
                   <div class="app-card">
                     <div class="app-monogram" style="background:#0ea5e9;">ER</div>
@@ -1193,7 +1193,7 @@
                   <div class="app-card">
                     <div class="app-monogram" style="background:#4f46e5;">HD</div>
                     <div class="app-name">Hades</div>
-                    <div class="app-sub">Auto-synced · 11.2 GB</div>
+                    <div class="app-sub">Installed in Container</div>
                   </div>
                   <div class="app-card">
                     <div class="app-monogram" style="background:#10b981;">N+</div>
@@ -1238,7 +1238,7 @@
                 </div>
                 <div class="story-step" data-step="2" onclick="focusStep(2)">
                   <div class="story-step-num">03 / APPLE SILICON LAYER</div>
-                  <h2>Tuned for M1 8GB &amp; M4 16GB</h2>
+                  <h2>Built for M-Series. Even with just 8GB RAM.</h2>
                   <p>Native SwiftUI takes ~34 MB of RAM. On 8GB Macs, Strata trims Steam's background browser helpers and reclaims idle Wine memory automatically.</p>
                 </div>
               </div>
@@ -1263,7 +1263,7 @@
               <div class="layer-plane layer-bot" id="plane-bot">
                 <div class="layer-tag">03 · Apple Silicon</div>
                 <div>
-                  <div class="layer-title">M1 · M2 · M3 · M4 Metal</div>
+                  <div class="layer-title">Every M-Series Mac · Metal</div>
                   <div class="layer-desc">Unified memory calibrated · 34 MB native SwiftUI host</div>
                 </div>
               </div>
@@ -1291,7 +1291,7 @@
             <ul class="spec-list">
               <li><span class="spec-dot"></span>Direct official SteamSetup.exe install (no store APIs)</li>
               <li><span class="spec-dot"></span>Download &amp; launch games directly inside Steam</li>
-              <li><span class="spec-dot"></span>Steam Lean Mode saves ~720 MB RAM on M1 8GB Macs</li>
+              <li><span class="spec-dot"></span>Steam Lean Mode saves ~720 MB RAM on 8GB M-Series Macs</li>
               <li><span class="spec-dot"></span>Optional Metal HUD for live FPS &amp; GPU memory</li>
             </ul>
           </article>
@@ -1313,18 +1313,18 @@
       </div>
     </section>
 
-    <!-- M1 8GB vs M4 16GB Hardware Calibration -->
+    <!-- M-Series 8GB vs 16GB+ Hardware Calibration -->
     <section class="section" id="silicon">
       <div class="container">
         <div class="section-header reveal">
           <h2>Respects every megabyte<br />of unified memory.</h2>
-          <p>Strata inspects your Mac on launch and applies the exact graphics and memory profile your chip needs—whether it's an 8GB M1 Air or a 16GB M4 Air.</p>
+          <p>Strata inspects your Mac on launch and applies the exact graphics and memory profile your chip needs—built for M-Series Macs, even with just 8GB RAM.</p>
         </div>
 
         <div class="hw-panel reveal">
           <div class="hw-toggle-bar" role="tablist" aria-label="Mac Hardware Profile">
-            <button class="hw-btn active" id="hw-btn-m1" onclick="setHW('m1')">MacBook Air M1 · 8GB</button>
-            <button class="hw-btn" id="hw-btn-m4" onclick="setHW('m4')">MacBook Air M4 · 16GB</button>
+            <button class="hw-btn active" id="hw-btn-m1" onclick="setHW('m1')">M-Series Mac · 8GB RAM</button>
+            <button class="hw-btn" id="hw-btn-m4" onclick="setHW('m4')">M-Series Mac · 16GB+ RAM</button>
           </div>
 
           <div class="hw-metrics">
@@ -1417,10 +1417,10 @@
               </div>
 
               <ul class="spec-list" style="margin-top:26px;">
-                <li><span class="spec-dot" style="background:var(--success);"></span>2 Macs per subscription (your M4 + a second Mac)</li>
+                <li><span class="spec-dot" style="background:var(--success);"></span>2 M-Series Macs per subscription</li>
                 <li><span class="spec-dot" style="background:var(--success);"></span>Install Steam or any Windows .exe / .msi directly (no APIs)</li>
                 <li><span class="spec-dot" style="background:var(--success);"></span>Unlimited Work, ERP, Finance &amp; Gaming containers</li>
-                <li><span class="spec-dot" style="background:var(--success);"></span>M1 8GB Compact Mode &amp; Menu Bar RAM reclaimer</li>
+                <li><span class="spec-dot" style="background:var(--success);"></span>8GB M-Series Compact Mode &amp; Menu Bar RAM reclaimer</li>
                 <li><span class="spec-dot" style="background:var(--success);"></span>All Wine, DXMT &amp; DXVK runtime updates included</li>
               </ul>
             </div>
@@ -1459,7 +1459,7 @@
                     <td style="color:var(--text-muted);">1 Mac</td>
                   </tr>
                   <tr>
-                    <td>M1 8GB Lean Mode</td>
+                    <td>8GB M-Series Mode</td>
                     <td style="font-weight:600;">Built-in</td>
                     <td style="color:var(--text-muted);">Manual</td>
                   </tr>
@@ -1517,7 +1517,7 @@
             </div>
 
             <div class="dmg-meta-row">
-              <span>Arch: arm64 (M1–M4)</span>
+              <span>Arch: Apple M-Series (arm64)</span>
               <span>OS: macOS 14.0+</span>
               <span>Runtime: Wine + DXMT + DXVK</span>
             </div>
@@ -1535,7 +1535,7 @@
             <div class="dmg-step">
               <div class="dmg-step-num">2</div>
               <div>
-                <div style="font-size:14px; font-weight:600; margin-bottom:2px;">Auto-detects M1 8GB or M4 16GB</div>
+                <div style="font-size:14px; font-weight:600; margin-bottom:2px;">Built for M-Series — even 8GB RAM</div>
                 <div style="font-size:13px; color:var(--text-secondary);">Strata calibrates DXMT, MSync, and Steam Lean Mode automatically for your exact Mac.</div>
               </div>
             </div>
@@ -1556,7 +1556,7 @@
     <div class="container footer-inner">
       <div style="display:flex; align-items:center; gap:10px;">
         <strong style="color:var(--text);">Strata</strong>
-        <span>© 2026 Strata Software · macOS 14+ Apple Silicon (M1–M4)</span>
+        <span>© 2026 Strata Software · macOS 14+ · Optimized for M-Series Macs (8GB+ RAM)</span>
       </div>
       <div>Open-source Wine, DXMT &amp; DXVK · Instant Ed25519 Activation</div>
     </div>
@@ -1612,7 +1612,7 @@
         </p>
 
         <div class="license-box">
-          <span id="generated-key">STRATA-2026-MAC4-M18G</span>
+          <span id="generated-key">STRATA-2026-MSER-8GBR</span>
           <button type="button" class="btn btn-primary btn-sm" id="copy-key-btn" onclick="copyLicenseKey()">Copy</button>
         </div>
 
@@ -1636,7 +1636,7 @@
     const HW_DATA = {
       m1: {
         title: 'Compact 8GB Profile',
-        desc: 'Automatically activates Steam Lean Mode, DXMT with MetalFX spatial scaling, and background wineserver RAM reclamation so 8GB M1 Macs stay fluid without swap thrashing.',
+        desc: 'Automatically activates Steam Lean Mode, DXMT with MetalFX spatial scaling, and background wineserver RAM reclamation so even 8GB M-Series Macs stay fluid without swap lag.',
         hostRam: '34 MB',
         savings: '~720 MB',
         savingsLabel: 'Steam RAM saved',
@@ -1646,7 +1646,7 @@
       },
       m4: {
         title: 'Balanced 16GB Profile',
-        desc: 'Unlocks full Retina DPI rendering, expanded Metal shader caches, and simultaneous Gaming + Work containers on your 16GB M4 MacBook Air.',
+        desc: 'Unlocks full Retina DPI rendering, expanded Metal shader caches, and simultaneous Gaming + Work containers on 16GB+ M-Series Macs.',
         hostRam: '34 MB',
         savings: '11 GB',
         savingsLabel: 'App RAM budget',

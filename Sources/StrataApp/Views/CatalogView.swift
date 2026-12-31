@@ -48,7 +48,7 @@ struct CatalogView: View {
                                     .foregroundStyle(Color(hex: "#3B82F6"))
 
                                 Label(
-                                    store.hardware.tier == .compact8GB ? "M1 8GB Lean Mode Ready" : "M4 16GB Metal Accelerated",
+                                    store.hardware.tier == .compact8GB ? "Optimized for 8GB M-Series Macs" : "M-Series Metal Accelerated",
                                     systemImage: "bolt.fill"
                                 )
                                 .font(.caption2.weight(.medium))

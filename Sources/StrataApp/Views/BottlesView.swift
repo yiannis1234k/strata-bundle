@@ -169,7 +169,7 @@ private struct BottleDetailInspector: View {
                             .font(.headline)
                         Spacer()
                         if hardware.tier == .compact8GB {
-                            Text("M1 8GB Recommended")
+                            Text("8GB M-Series Tuned")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)

@@ -61,7 +61,7 @@ public enum GraphicsBackend: String, Codable, CaseIterable, Identifiable, Sendab
 
     public var subtitle: String {
         switch self {
-        case .dxmt: return "DirectX 11 → Metal with minimal RAM overhead (recommended for M1 8GB & M4)"
+        case .dxmt: return "DirectX 11 → Metal with minimal RAM overhead (optimized for M-Series Macs, even 8GB RAM)"
         case .dxvk: return "DirectX 9/10/11 via Vulkan; great for classic games & CAD tools"
         case .d3dMetalUserSupplied: return "DirectX 12 support using your own locally imported Apple GPTK library"
         case .wineD3D: return "Ultra-lightweight compatibility for office, finance, and enterprise software"

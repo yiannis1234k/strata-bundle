@@ -36,10 +36,10 @@ struct LicenseView: View {
                         Divider()
 
                         VStack(alignment: .leading, spacing: 8) {
-                            FeatureBullet(text: "Includes 2 personal Macs (perfect for your M4 + another Mac)")
+                            FeatureBullet(text: "Includes 2 personal M-Series Macs per pass")
                             FeatureBullet(text: "Install Steam or any Windows .exe / .msi directly — no APIs needed")
                             FeatureBullet(text: "Unlimited Work, ERP, Finance & Gaming containers")
-                            FeatureBullet(text: "M1 8GB Compact Mode & native Mac Dock shortcuts")
+                            FeatureBullet(text: "Built for M-Series — smooth even with just 8GB RAM")
                             FeatureBullet(text: "Offline license verification — works without internet")
                             FeatureBullet(text: "All updates & DXMT/Wine runtime upgrades included")
                         }

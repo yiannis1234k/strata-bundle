@@ -16,7 +16,7 @@ public actor CatalogService {
             id: "steam",
             name: "Steam for Windows",
             tagline: "Download & play your Windows PC game library",
-            description: "Installs the official Windows Steam client in an Apple Silicon-tuned bottle with DXMT Metal translation, MSync, and automatic Lean Mode on 8GB M1 Macs.",
+            description: "Installs the official Windows Steam client in an Apple Silicon-tuned bottle with DXMT Metal translation, MSync, and automatic Lean Mode on 8GB M-Series Macs.",
             category: .gaming,
             recommendedPreset: .gaming,
             recommendedBackend: .dxmt,
