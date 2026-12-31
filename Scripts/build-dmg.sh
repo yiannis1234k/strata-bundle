@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Strata.app"
-DMG_PATH="$DIST_DIR/Strata-1.2.0-arm64.dmg"
+DMG_PATH="$DIST_DIR/Strata-1.3.0-arm64.dmg"
 
 echo "=== Building Strata (Release · Apple Silicon arm64) ==="
 cd "$ROOT_DIR"
@@ -74,8 +74,8 @@ rm -rf "$STAGING"
 # Mirror DMG into Website/downloads/ so the landing page serves the real installer immediately
 WEB_DOWNLOADS="$ROOT_DIR/Website/downloads"
 mkdir -p "$WEB_DOWNLOADS"
-cp "$DMG_PATH" "$WEB_DOWNLOADS/Strata-1.2.0-arm64.dmg"
-shasum -a 256 "$WEB_DOWNLOADS/Strata-1.2.0-arm64.dmg" > "$WEB_DOWNLOADS/SHA256SUMS.txt"
+cp "$DMG_PATH" "$WEB_DOWNLOADS/Strata-1.3.0-arm64.dmg"
+shasum -a 256 "$WEB_DOWNLOADS/Strata-1.3.0-arm64.dmg" > "$WEB_DOWNLOADS/SHA256SUMS.txt"
 
 echo "[OK] Built $APP_BUNDLE and $DMG_PATH"
-echo "[OK] Copied installer to $WEB_DOWNLOADS/Strata-1.2.0-arm64.dmg"
+echo "[OK] Copied installer to $WEB_DOWNLOADS/Strata-1.3.0-arm64.dmg"
