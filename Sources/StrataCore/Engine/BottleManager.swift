@@ -107,12 +107,18 @@ public actor BottleManager {
 
         let status = await runtimeManager.inspectRuntime()
         if let wineBinary = status.wineBinaryURL {
-            onLog?("Initializing Windows container \"\(bottle.name)\" (\(settings.windowsVersion.displayName))...\n")
-            let env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+            onLog?("Fast-initializing Windows container \"\(bottle.name)\" (\(settings.windowsVersion.displayName))...\n")
+            // Pre-warm persistent wineserver (45s) so wineboot + regedit + installer share one warm server
+            await warmUpServer(for: bottle)
+
+            var initEnv = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+            initEnv["DISPLAY"] = ""
+            initEnv["WINEDLLOVERRIDES"] = "mscoree,mshtml=;winemenubuilder.exe=d"
+
             let initResult = try await runner.run(
                 executableURL: wineBinary,
                 arguments: ["wineboot", "--init"],
-                environment: env,
+                environment: initEnv,
                 workingDirectory: bottle.directoryURL,
                 onOutput: onLog
             )
@@ -122,17 +128,25 @@ public actor BottleManager {
 
             try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status, onLog: onLog)
             try deployGraphicsBackend(for: bottle, onLog: onLog)
-
-            if settings.autoReclaimRAM {
-                try? await reclaimMemory(for: bottle)
-            }
         } else {
             // Still create drive_c scaffold so the bottle is valid even before runtime download completes.
             try FileManager.default.createDirectory(at: bottle.driveCURL, withIntermediateDirectories: true)
-            onLog?("Created container scaffold. Download the Strata Runtime to finish Wine initialization.\n")
+            onLog?("Created container scaffold. Set up the Strata Engine to finish initialization.\n")
         }
 
         return bottle
+    }
+
+    /// Pre-warms `wineserver -p=45` in the background so subsequent app launches start in ~1 second instead of cold-booting Wine.
+    public func warmUpServer(for bottle: Bottle) async {
+        let status = await runtimeManager.inspectRuntime()
+        guard let server = status.wineServerURL else { return }
+        _ = try? await runner.launchDetached(
+            executableURL: server,
+            arguments: ["-p=45"],
+            environment: ["WINEPREFIX": bottle.directoryURL.path],
+            workingDirectory: bottle.directoryURL
+        )
     }
 
     // MARK: - Environment & Graphics DLL Deployment
@@ -266,6 +280,11 @@ public actor BottleManager {
             for dll in dlls {
                 let target = dstDir.appendingPathComponent(dll.lastPathComponent)
                 if fm.fileExists(atPath: target.path) {
+                    let srcSize = (try? fm.attributesOfItem(atPath: dll.path)[.size] as? NSNumber)?.int64Value
+                    let dstSize = (try? fm.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value
+                    if let srcSize, let dstSize, srcSize == dstSize {
+                        continue
+                    }
                     try fm.removeItem(at: target)
                 }
                 try fm.copyItem(at: dll, to: target)

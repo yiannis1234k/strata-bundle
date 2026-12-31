@@ -199,6 +199,12 @@ final class AppStore {
     func bootstrap() async {
         await refreshAll()
         startMemoryPolling()
+        // Pre-warm primary container's wineserver in the background so apps launch much faster
+        if let primary = bottles.first, runtimeStatus?.isCoreReady == true {
+            Task.detached(priority: .utility) { [bottleManager] in
+                await bottleManager.warmUpServer(for: primary)
+            }
+        }
     }
 
     func refreshAll() async {

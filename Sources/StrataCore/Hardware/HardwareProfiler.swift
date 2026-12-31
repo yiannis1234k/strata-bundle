@@ -87,7 +87,7 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
         }
     }
 
-    /// Default environment variables recommended for Wine processes on this Mac.
+    /// Default environment variables recommended for fast Wine loading and smooth execution on M-Series Macs.
     public func recommendedWineEnvironment(
         backend: GraphicsBackend,
         syncMode: SyncMode,
@@ -98,7 +98,13 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             "LANG": "en_US.UTF-8",
             "LC_ALL": "en_US.UTF-8",
             "WINEARCH": "win64",
-            "WINEDEBUG": "-all"
+            "WINEDEBUG": "-all",
+            // Skip slow Mono/Gecko prompts and macOS menu-builder scans on launch
+            "WINE_DISABLE_FAST_SYNC": "0",
+            "STAGING_SHARED_MEMORY": "1",
+            "MTL_SHADER_VALIDATION": "0",
+            "DXVK_LOG_LEVEL": "none",
+            "DXMT_LOG_LEVEL": "none"
         ]
 
         switch syncMode {
@@ -113,27 +119,31 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             env["WINEESYNC"] = "0"
         }
 
+        // Disable winemenubuilder.exe everywhere so Wine doesn't stall scanning icons on launch
+        let baseOverrides = "winemenubuilder.exe=d;mscoree,mshtml="
+
         switch backend {
         case .dxmt:
-            env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b"
+            env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;\(baseOverrides)"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = lowMemoryMode ? "1" : "0"
+            env["DXMT_SHADER_CACHE"] = StrataPaths.shaderCacheDirectory.path
             if lowMemoryMode {
                 env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
             }
         case .dxvk:
-            env["WINEDLLOVERRIDES"] = "d3d9,d3d10core,d3d11,dxgi=n,b"
+            env["WINEDLLOVERRIDES"] = "d3d9,d3d10core,d3d11,dxgi=n,b;\(baseOverrides)"
             env["MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS"] = "1"
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
+            env["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "0"
             env["DXVK_ASYNC"] = "1"
-            if lowMemoryMode {
-                env["DXVK_STATE_CACHE"] = "1"
-                env["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "0"
-            }
+            env["DXVK_STATE_CACHE"] = "1"
+            env["DXVK_STATE_CACHE_PATH"] = StrataPaths.shaderCacheDirectory.path
         case .d3dMetalUserSupplied:
+            env["WINEDLLOVERRIDES"] = baseOverrides
             env["ROSETTA_ADVERTISE_AVX"] = "1"
             env["D3DM_ENABLE_METALFX"] = lowMemoryMode ? "1" : "0"
         case .wineD3D:
-            env["WINEDLLOVERRIDES"] = "d3d11,dxgi=b"
+            env["WINEDLLOVERRIDES"] = "d3d11,dxgi=b;\(baseOverrides)"
         }
 
         if metalHUD {
@@ -141,8 +151,7 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
         }
 
         if lowMemoryMode {
-            // Reduce background audio/shader threads on 8GB Macs to prevent swap thrashing.
-            env["STAGING_SHARED_MEMORY"] = "1"
+            // Keep 8GB M-Series Macs smooth without swap thrashing
             env["WINE_LARGE_ADDRESS_AWARE"] = "1"
         }
 

@@ -41,6 +41,10 @@ public enum StrataPaths {
         appSupportDirectory.appendingPathComponent("Logs", isDirectory: true)
     }
 
+    public static var shaderCacheDirectory: URL {
+        appSupportDirectory.appendingPathComponent("ShaderCache", isDirectory: true)
+    }
+
     public static var licenseFileURL: URL {
         appSupportDirectory.appendingPathComponent("license.json")
     }
@@ -64,6 +68,7 @@ public enum StrataPaths {
             runtimeDirectory,
             downloadsDirectory,
             logsDirectory,
+            shaderCacheDirectory,
             shortcutsDirectory
         ] {
             if !fm.fileExists(atPath: dir.path) {

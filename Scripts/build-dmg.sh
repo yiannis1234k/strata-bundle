@@ -32,11 +32,11 @@ mkdir -p "$APP_BUNDLE/Contents/Resources/Runtime"
 
 for comp in wine dxmt dxvk; do
   if [[ -d "$REPO_RUNTIME/$comp" ]] && [[ -n "$(ls -A "$REPO_RUNTIME/$comp" 2>/dev/null)" ]]; then
-    echo "Bundling pre-packaged $comp from repo into Strata.app..."
-    cp -R "$REPO_RUNTIME/$comp" "$APP_BUNDLE/Contents/Resources/Runtime/$comp"
+    echo "Bundling pre-packaged $comp from repo into Strata.app (APFS fast clone)..."
+    cp -cR "$REPO_RUNTIME/$comp" "$APP_BUNDLE/Contents/Resources/Runtime/$comp" 2>/dev/null || cp -R "$REPO_RUNTIME/$comp" "$APP_BUNDLE/Contents/Resources/Runtime/$comp"
   elif [[ -d "$HOST_RUNTIME/$comp" ]] && [[ -n "$(ls -A "$HOST_RUNTIME/$comp" 2>/dev/null)" ]]; then
-    echo "Bundling $comp from host Strata runtime into Strata.app..."
-    cp -R "$HOST_RUNTIME/$comp" "$APP_BUNDLE/Contents/Resources/Runtime/$comp"
+    echo "Bundling $comp from host Strata runtime into Strata.app (APFS fast clone)..."
+    cp -cR "$HOST_RUNTIME/$comp" "$APP_BUNDLE/Contents/Resources/Runtime/$comp" 2>/dev/null || cp -R "$HOST_RUNTIME/$comp" "$APP_BUNDLE/Contents/Resources/Runtime/$comp"
   fi
 done
 

@@ -61,13 +61,19 @@ private struct GitHubRelease: Decodable {
 /// (Rosetta 2, Wine, DXMT, and DXVK) directly inside the app — zero Terminal required.
 public actor RuntimeManager {
     private let runner: ProcessRunner
+    private var cachedStatus: RuntimeStatus?
 
     public init(runner: ProcessRunner = ProcessRunner()) {
         self.runner = runner
     }
 
     /// Probes the app bundle, ~/Library/Application Support/Strata/Runtime, and common macOS Wine paths.
-    public func inspectRuntime() async -> RuntimeStatus {
+    /// Uses an in-memory cache by default so launching apps never stalls waiting on `wine64 --version`.
+    public func inspectRuntime(forceRefresh: Bool = false) async -> RuntimeStatus {
+        if !forceRefresh, let cachedStatus, cachedStatus.isCoreReady {
+            return cachedStatus
+        }
+
         let fm = FileManager.default
         let hw = HardwareProfiler.detectCurrentMac()
 
@@ -124,7 +130,7 @@ public actor RuntimeManager {
             || fm.fileExists(atPath: bundledDXMTNew.path)
             || fm.fileExists(atPath: bundledDXMTOld.path)
 
-        return RuntimeStatus(
+        let status = RuntimeStatus(
             isRosettaReady: hw.isRosettaInstalled,
             wineBinaryURL: foundWine,
             wineServerURL: foundServer,
@@ -133,6 +139,8 @@ public actor RuntimeManager {
             isDXVKInstalled: fm.fileExists(atPath: dxvkX64.path) || fm.fileExists(atPath: bundledDXVK.path),
             isUserD3DMetalInstalled: fm.fileExists(atPath: userD3DM.path)
         )
+        self.cachedStatus = status
+        return status
     }
 
     /// One-click in-app setup: installs Rosetta 2, Wine, DXMT, and DXVK automatically without Terminal.
@@ -141,7 +149,7 @@ public actor RuntimeManager {
         onLog: (@Sendable (String) -> Void)? = nil
     ) async throws -> RuntimeStatus {
         try StrataPaths.ensureBaseDirectoriesExist()
-        var status = await inspectRuntime()
+        var status = await inspectRuntime(forceRefresh: true)
 
         // 1. Rosetta 2 (required on Apple Silicon)
         if !status.isRosettaReady {
@@ -189,7 +197,7 @@ public actor RuntimeManager {
         }
 
         onProgress?("Strata Engine Ready", 1.0)
-        status = await inspectRuntime()
+        status = await inspectRuntime(forceRefresh: true)
         return status
     }
 
