@@ -217,6 +217,10 @@ public actor BottleManager {
 
         [HKEY_CURRENT_USER\\Software\\Wine\\Direct3D]
         "MaxVersionGL"=dword:00040001
+
+        [HKEY_CURRENT_USER\\Software\\Valve\\Steam]
+        "GPUWebView"=dword:00000000
+        "H264HWAccel"=dword:00000000
         """
 
         let tempRegURL = bottle.directoryURL.appendingPathComponent("strata-tuning.reg")
@@ -345,12 +349,22 @@ public actor BottleManager {
 
         var args = [exeURL.path] + app.arguments
 
-        // Apply M1 8GB Steam Lean Mode flags automatically when launching Steam.
         let isSteam = app.relativeExecutablePath.lowercased().hasSuffix("steam.exe")
-        if isSteam && bottle.settings.steamLeanMode {
-            let leanFlags = ["-nochatui", "-nofriendsui", "-cef-disable-gpu-compositing"]
-            for flag in leanFlags where !args.contains(flag) {
+        if isSteam {
+            // Mandatory macOS Wine flags so steamwebhelper (Chromium) renders cleanly instead of a black screen
+            let requiredSteamFlags = [
+                "-no-cef-sandbox",
+                "-cef-disable-gpu",
+                "-cef-disable-gpu-compositing",
+                "-cef-disable-sandbox"
+            ]
+            for flag in requiredSteamFlags where !args.contains(flag) {
                 args.append(flag)
+            }
+            if bottle.settings.steamLeanMode {
+                for flag in ["-nochatui", "-nofriendsui"] where !args.contains(flag) {
+                    args.append(flag)
+                }
             }
         }
 
@@ -372,11 +386,23 @@ public actor BottleManager {
         return pid
     }
 
-    /// Cleanly terminates all Wine background processes in a bottle (`wineserver -k`),
-    /// immediately freeing 1–2 GB of unified RAM on 8GB M1 Macs.
+    /// Gracefully shuts down Steam (so it saves login & library state) before stopping `wineserver`,
+    /// freeing 1–2 GB of unified RAM without losing Steam sessions.
     public func reclaimMemory(for bottle: Bottle) async throws {
         let status = await runtimeManager.inspectRuntime()
         guard let server = status.wineServerURL else { return }
+
+        // If Steam is installed in this bottle, ask it to exit cleanly first so loginusers.vdf / config.vdf flush to disk
+        let steamExe = bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/steam.exe")
+        if let wineBinary = status.wineBinaryURL, FileManager.default.fileExists(atPath: steamExe.path) {
+            _ = try? await runner.run(
+                executableURL: wineBinary,
+                arguments: [steamExe.path, "-shutdown"],
+                environment: ["WINEPREFIX": bottle.directoryURL.path, "WINEDEBUG": "-all"]
+            )
+            try? await Task.sleep(for: .seconds(2))
+        }
+
         _ = try await runner.run(
             executableURL: server,
             arguments: ["-k"],
