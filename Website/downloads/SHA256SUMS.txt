@@ -1,1 +1,1 @@
-4bfc314f75d1dce0f7b44033e9b3a003d2df1f73ca02abc9955a0d6c8e2f8e95  Strata-1.4.0-arm64.dmg
+b3603c138d78f6e0b67cb19c6bf1eedffc4fe96cd611e14f891732fcef9cd7a4  Strata-1.4.0-arm64.dmg
