@@ -7,29 +7,53 @@ struct StrataApp: App {
 
     var body: some Scene {
         WindowGroup("Strata") {
-            RootContentView(store: store)
-                .frame(minWidth: 960, minHeight: 640)
-                .task {
-                    await store.bootstrap()
+            Group {
+                if store.isAuthenticated {
+                    RootContentView(store: store)
+                        .transition(.opacity)
+                } else {
+                    LoginView(store: store)
+                        .transition(.opacity)
                 }
-                .onOpenURL { url in
-                    Task {
-                        if url.isFileURL, ["exe", "msi"].contains(url.pathExtension.lowercased()) {
-                            store.pendingInstallerURL = url
-                            store.showInstallerSheet = true
-                        } else {
-                            await store.handleIncomingURL(url)
-                        }
+            }
+            .animation(.easeInOut(duration: 0.25), value: store.isAuthenticated)
+            .preferredColorScheme(resolvedColorScheme)
+            .frame(minWidth: 960, minHeight: 640)
+            .task {
+                await store.bootstrap()
+            }
+            .onOpenURL { url in
+                Task {
+                    if url.isFileURL, ["exe", "msi"].contains(url.pathExtension.lowercased()) {
+                        store.pendingInstallerURL = url
+                        store.showInstallerSheet = true
+                    } else {
+                        await store.handleIncomingURL(url)
                     }
                 }
+            }
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
+
+        Settings {
+            SettingsView(store: store)
+                .frame(minWidth: 620, minHeight: 520)
+                .preferredColorScheme(resolvedColorScheme)
+        }
 
         MenuBarExtra("Strata", systemImage: "square.3.layers.3d.down.right") {
             MenuBarView(store: store)
         }
         .menuBarExtraStyle(.window)
+    }
+
+    private var resolvedColorScheme: ColorScheme? {
+        switch store.appearance {
+        case .system: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
     }
 }
 
@@ -39,7 +63,7 @@ struct RootContentView: View {
     var body: some View {
         NavigationSplitView {
             SidebarView(store: store)
-                .navigationSplitViewColumnWidth(min: 215, ideal: 235, max: 270)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 275)
         } detail: {
             ZStack(alignment: .bottom) {
                 Group {
@@ -54,6 +78,8 @@ struct RootContentView: View {
                         PerformanceView(store: store)
                     case .pass:
                         LicenseView(store: store)
+                    case .settings:
+                        SettingsView(store: store)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

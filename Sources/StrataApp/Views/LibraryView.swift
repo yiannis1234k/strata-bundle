@@ -7,7 +7,7 @@ struct LibraryView: View {
     @State private var isDropTargeted = false
 
     private let columns = [
-        GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 16)
+        GridItem(.adaptive(minimum: 225, maximum: 290), spacing: 16)
     ]
 
     var body: some View {
@@ -18,7 +18,7 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Library")
                             .font(.largeTitle.weight(.semibold))
-                        Text("Launch your Windows work tools and Steam games like native Mac apps.")
+                        Text("Zero VMs. Zero bloat. Just your Windows apps on Apple Silicon.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -31,6 +31,7 @@ struct LibraryView: View {
                         Label("Add / Install .exe", systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                 }
 
                 // Automatic In-App Engine Setup Banner (zero Terminal needed)
@@ -74,51 +75,92 @@ struct LibraryView: View {
                     .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                // Search & Category Filter Pills
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        TextField("Search apps & games...", text: $store.searchText)
-                            .textFieldStyle(.plain)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
-                    .frame(maxWidth: 260)
+                // Search, Favorites, Category Pills & Grid/List Toggle
+                if !store.allInstalledApps.isEmpty {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            TextField("Search installed apps...", text: $store.searchText)
+                                .textFieldStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+                        .frame(maxWidth: 230)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            CategoryChip(title: "All", isSelected: store.selectedCategory == nil) {
-                                store.selectedCategory = nil
-                            }
-                            ForEach(AppCategory.allCases) { category in
-                                CategoryChip(title: category.rawValue, isSelected: store.selectedCategory == category) {
-                                    store.selectedCategory = category
+                        Button {
+                            store.favoritesOnly.toggle()
+                        } label: {
+                            Label("Pinned", systemImage: store.favoritesOnly ? "star.fill" : "star")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(store.favoritesOnly ? .yellow : .secondary)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                CategoryChip(title: "All", isSelected: store.selectedCategory == nil) {
+                                    store.selectedCategory = nil
+                                }
+                                ForEach(AppCategory.allCases) { category in
+                                    CategoryChip(title: category.rawValue, isSelected: store.selectedCategory == category) {
+                                        store.selectedCategory = category
+                                    }
                                 }
                             }
                         }
+
+                        Picker("", selection: $store.libraryLayout) {
+                            Image(systemName: "square.grid.2x2").tag(LibraryLayoutMode.grid)
+                            Image(systemName: "list.bullet").tag(LibraryLayoutMode.list)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 74)
                     }
                 }
 
-                // App Grid or Empty State
+                // App Grid / List or Clean Empty State
                 if store.filteredInstalledApps.isEmpty {
                     EmptyLibraryCard(
+                        hasAnyApps: !store.allInstalledApps.isEmpty,
                         onInstallSteam: {
                             if let steam = CatalogService.builtInRecipes.first(where: { $0.id == "steam" }) {
                                 Task { await store.installRecipe(steam) }
                             }
                         },
                         onBrowseCatalog: { store.selectedDestination = .catalog },
-                        onDropInstaller: { store.showInstallerSheet = true }
+                        onDropInstaller: { store.showInstallerSheet = true },
+                        onResetFilters: {
+                            store.searchText = ""
+                            store.selectedCategory = nil
+                            store.favoritesOnly = false
+                        }
                     )
-                } else {
+                } else if store.libraryLayout == .grid {
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(store.filteredInstalledApps) { entry in
                             AppTileCard(
                                 entry: entry,
+                                isRunning: store.runningAppIDs.contains(entry.app.id),
                                 onLaunch: { Task { await store.launch(entry) } },
-                                onToggleDock: { Task { await store.toggleDockShortcut(for: entry) } }
+                                onToggleFavorite: { Task { await store.toggleFavorite(for: entry) } },
+                                onToggleDock: { Task { await store.toggleDockShortcut(for: entry) } },
+                                onOpenDriveC: { store.openDriveC(for: entry.bottle) },
+                                onRemove: { Task { await store.removeApp(entry) } }
+                            )
+                        }
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        ForEach(store.filteredInstalledApps) { entry in
+                            AppListRow(
+                                entry: entry,
+                                isRunning: store.runningAppIDs.contains(entry.app.id),
+                                onLaunch: { Task { await store.launch(entry) } },
+                                onToggleFavorite: { Task { await store.toggleFavorite(for: entry) } },
+                                onToggleDock: { Task { await store.toggleDockShortcut(for: entry) } },
+                                onRemove: { Task { await store.removeApp(entry) } }
                             )
                         }
                     }
@@ -130,9 +172,9 @@ struct LibraryView: View {
                         .font(.title3)
                         .foregroundStyle(isDropTargeted ? Color(hex: "#3B82F6") : .secondary)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Drop any Windows .exe or .msi installer here")
+                        Text("Drop any Windows .exe or .msi installer anywhere here")
                             .font(.subheadline.weight(.medium))
-                        Text("Works for Steam setups, company ERP installers, finance software, and personal Windows utilities.")
+                        Text("Strata runs the installer in an isolated container and pins your app straight to this Library.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -190,8 +232,12 @@ private struct CategoryChip: View {
 
 private struct AppTileCard: View {
     let entry: InstalledAppEntry
+    let isRunning: Bool
     let onLaunch: () -> Void
+    let onToggleFavorite: () -> Void
     let onToggleDock: () -> Void
+    let onOpenDriveC: () -> Void
+    let onRemove: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -205,22 +251,38 @@ private struct AppTileCard: View {
                         .foregroundStyle(.white)
                 }
                 Spacer()
-                Menu {
-                    Button(entry.app.hasDockShortcut ? "Remove Dock Shortcut" : "Add to Mac Dock / Spotlight") {
-                        onToggleDock()
+                HStack(spacing: 6) {
+                    Button(action: onToggleFavorite) {
+                        Image(systemName: entry.app.isFavorite ? "star.fill" : "star")
+                            .foregroundStyle(entry.app.isFavorite ? .yellow : .secondary)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .foregroundStyle(.secondary)
+                    .buttonStyle(.borderless)
+
+                    Menu {
+                        Button(entry.app.hasDockShortcut ? "Remove Mac Dock Shortcut" : "Add to Mac Dock / Spotlight", action: onToggleDock)
+                        Button("Reveal C: Drive in Finder", action: onOpenDriveC)
+                        Divider()
+                        Button("Remove from Library", role: .destructive, action: onRemove)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .frame(width: 24)
                 }
-                .menuStyle(.borderlessButton)
-                .frame(width: 24)
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(entry.app.name)
-                    .font(.headline)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(entry.app.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if isRunning {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 7, height: 7)
+                    }
+                }
                 Text("\(entry.bottle.name) · \(entry.bottle.settings.graphicsBackend.displayName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -228,9 +290,9 @@ private struct AppTileCard: View {
             }
 
             HStack {
-                if let sizeMB = entry.app.sizeOnDiskMB, sizeMB > 0 {
-                    Text(String(format: "%.1f GB", Double(sizeMB) / 1024.0))
-                        .font(.caption2.monospacedDigit())
+                if entry.app.hasDockShortcut {
+                    Label("In Dock", systemImage: "macwindow")
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 } else {
                     Text(entry.app.category.rawValue)
@@ -238,7 +300,7 @@ private struct AppTileCard: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Launch", action: onLaunch)
+                Button(isRunning ? "Focus" : "Launch", action: onLaunch)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
             }
@@ -247,37 +309,113 @@ private struct AppTileCard: View {
     }
 }
 
+private struct AppListRow: View {
+    let entry: InstalledAppEntry
+    let isRunning: Bool
+    let onLaunch: () -> Void
+    let onToggleFavorite: () -> Void
+    let onToggleDock: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(hex: entry.app.accentHex).gradient)
+                    .frame(width: 36, height: 36)
+                Image(systemName: entry.app.iconSymbol)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(entry.app.name)
+                        .font(.headline)
+                    if isRunning {
+                        Text("Running")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.16), in: Capsule())
+                            .foregroundStyle(.green)
+                    }
+                }
+                Text("\(entry.bottle.name) · \(entry.bottle.settings.graphicsBackend.displayName) · \(entry.app.category.rawValue)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button(action: onToggleFavorite) {
+                Image(systemName: entry.app.isFavorite ? "star.fill" : "star")
+                    .foregroundStyle(entry.app.isFavorite ? .yellow : .secondary)
+            }
+            .buttonStyle(.borderless)
+
+            Button(entry.app.hasDockShortcut ? "In Dock" : "+ Dock", action: onToggleDock)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+            Button(isRunning ? "Focus" : "Launch", action: onLaunch)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+            Button(role: .destructive, action: onRemove) {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+        }
+        .strataCard(padding: 12)
+    }
+}
+
 private struct EmptyLibraryCard: View {
+    let hasAnyApps: Bool
     let onInstallSteam: () -> Void
     let onBrowseCatalog: () -> Void
     let onDropInstaller: () -> Void
+    let onResetFilters: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
-            StrataLogoMark(size: 48)
+            StrataLogoMark(size: 50)
             VStack(spacing: 6) {
-                Text("Welcome to Strata")
+                Text(hasAnyApps ? "No matching apps" : "Your Mac, without the compromises.")
                     .font(.title2.weight(.semibold))
-                Text("Install Steam in one click, browse work & productivity apps, or drop any Windows .exe/.msi installer.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
+                Text(
+                    hasAnyApps
+                        ? "Try clearing your search or category filter."
+                        : "Strata starts clean with zero pre-installed bloat and no store APIs. Drop any Windows .exe/.msi or install Steam directly."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 480)
             }
-            HStack(spacing: 12) {
-                Button(action: onInstallSteam) {
-                    Label("Install Steam (1-Click)", systemImage: "gamecontroller.fill")
+
+            if hasAnyApps {
+                Button("Reset Filters", action: onResetFilters)
+                    .buttonStyle(.borderedProminent)
+            } else {
+                HStack(spacing: 12) {
+                    Button(action: onDropInstaller) {
+                        Label("Add .exe / .msi", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+
+                    Button(action: onInstallSteam) {
+                        Label("Download & Install Steam", systemImage: "gamecontroller.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+
+                    Button("Quick Installers", action: onBrowseCatalog)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Button("Browse Work & Apps", action: onBrowseCatalog)
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-
-                Button("Import .exe / .msi", action: onDropInstaller)
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
             }
         }
         .frame(maxWidth: .infinity)

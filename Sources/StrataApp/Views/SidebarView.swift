@@ -12,7 +12,7 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Strata")
                         .font(.system(size: 16, weight: .semibold, design: .default))
-                    Text("Windows on Mac")
+                    Text("Windows. Native Mac feel.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -23,15 +23,23 @@ struct SidebarView: View {
             .padding(.bottom, 12)
 
             List(SidebarDestination.allCases, selection: $store.selectedDestination) { dest in
-                Label(dest.rawValue, systemImage: dest.icon)
-                    .tag(dest)
+                HStack {
+                    Label(dest.rawValue, systemImage: dest.icon)
+                    Spacer()
+                    if dest == .library && !store.allInstalledApps.isEmpty {
+                        Text("\(store.allInstalledApps.count)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tag(dest)
             }
             .listStyle(.sidebar)
 
             Divider()
 
-            // Hardware & Memory Mini-Pill
-            VStack(alignment: .leading, spacing: 8) {
+            // Hardware, Memory & Signed-In Account Footer
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Image(systemName: "cpu")
                         .foregroundStyle(.secondary)
@@ -59,24 +67,40 @@ struct SidebarView: View {
                     .font(.caption2.weight(.medium))
                 }
 
-                Button {
-                    store.selectedDestination = .pass
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundStyle(Color(hex: "#3B82F6"))
-                        Text(store.licenseStatus.badgeText)
-                            .font(.caption.weight(.medium))
-                        Spacer()
-                        Text(store.pricing.formattedAnnualPrice + "/yr")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                // Signed-In Account Pill
+                if let user = store.currentUser {
+                    Button {
+                        store.selectedDestination = .settings
+                    } label: {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                Circle()
+                                    .fill(StrataTheme.primaryGradient)
+                                    .frame(width: 24, height: 24)
+                                Text(user.initials)
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(user.displayName)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(store.licenseStatus.badgeText)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .padding(14)
         }

@@ -9,6 +9,7 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
     case bottles = "Containers"
     case performance = "Performance"
     case pass = "Strata Pass"
+    case settings = "Settings"
 
     var id: String { rawValue }
 
@@ -19,7 +20,36 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
         case .bottles: return "shippingbox.fill"
         case .performance: return "gauge.with.dots.needle.67percent"
         case .pass: return "checkmark.seal.fill"
+        case .settings: return "gearshape.fill"
         }
+    }
+}
+
+enum LibraryLayoutMode: String, CaseIterable, Identifiable {
+    case grid = "Grid"
+    case list = "List"
+    var id: String { rawValue }
+}
+
+enum AppearancePreference: String, CaseIterable, Identifiable {
+    case system = "System"
+    case dark = "Dark"
+    case light = "Light"
+    var id: String { rawValue }
+}
+
+struct UserAccountSession: Codable, Equatable {
+    var displayName: String
+    var email: String
+    var isTrialGuest: Bool
+    var signedInAt: Date
+
+    var initials: String {
+        let parts = displayName.split(separator: " ")
+        if parts.count >= 2 {
+            return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased()
+        }
+        return String(displayName.prefix(2)).uppercased()
     }
 }
 
@@ -40,14 +70,27 @@ struct ActiveTaskState: Equatable {
 @Observable
 @MainActor
 final class AppStore {
+    // Authentication & Onboarding
+    var currentUser: UserAccountSession? = nil
+    var isAuthenticated: Bool { currentUser != nil }
+
     // Navigation & Sheets
     var selectedDestination: SidebarDestination = .library
     var selectedBottleID: UUID?
     var searchText: String = ""
     var selectedCategory: AppCategory? = nil
+    var libraryLayout: LibraryLayoutMode = .grid
+    var favoritesOnly: Bool = false
     var showInstallerSheet: Bool = false
     var pendingInstallerURL: URL? = nil
     var showNewBottleSheet: Bool = false
+
+    // Global App Settings
+    var appearance: AppearancePreference = .system
+    var autoReclaimOnQuit: Bool = true
+    var defaultMetalHUD: Bool = false
+    var launchAtLogin: Bool = false
+    var runningAppIDs: Set<UUID> = []
 
     // Engine State
     var hardware: MacHardwareProfile
@@ -70,6 +113,7 @@ final class AppStore {
     let licenseManager: LicenseManager
 
     private var telemetryTask: Task<Void, Never>?
+    private static let sessionDefaultsKey = "com.strata.userSession"
 
     init() {
         let rt = RuntimeManager()
@@ -81,20 +125,67 @@ final class AppStore {
         self.licenseManager = LicenseManager()
         self.hardware = HardwareProfiler.detectCurrentMac()
         self.memory = HardwareProfiler.currentMemoryTelemetry()
+
+        if let data = UserDefaults.standard.data(forKey: Self.sessionDefaultsKey),
+           let saved = try? JSONDecoder().decode(UserAccountSession.self, from: data) {
+            self.currentUser = saved
+        }
     }
+
+    // MARK: - Authentication
+
+    func signIn(email: String, displayName: String? = nil, isTrialGuest: Bool = false) {
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let derivedName: String
+        if let displayName, !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            derivedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if let prefix = cleanEmail.split(separator: "@").first, !prefix.isEmpty {
+            derivedName = String(prefix).capitalized
+        } else {
+            derivedName = "Mac User"
+        }
+
+        let session = UserAccountSession(
+            displayName: derivedName,
+            email: cleanEmail.isEmpty ? "trial@strata.local" : cleanEmail,
+            isTrialGuest: isTrialGuest,
+            signedInAt: Date()
+        )
+        currentUser = session
+        if let data = try? JSONEncoder().encode(session) {
+            UserDefaults.standard.set(data, forKey: Self.sessionDefaultsKey)
+        }
+        statusBanner = isTrialGuest
+            ? "Welcome to Strata — 14-day full free trial active."
+            : "Signed in as \(session.displayName)."
+    }
+
+    func signOut() {
+        currentUser = nil
+        UserDefaults.standard.removeObject(forKey: Self.sessionDefaultsKey)
+        selectedDestination = .library
+    }
+
+    // MARK: - Derived Library State
 
     var allInstalledApps: [InstalledAppEntry] {
         bottles.flatMap { bottle in
             bottle.pinnedApps.map { InstalledAppEntry(app: $0, bottle: bottle) }
         }
-        .sorted { ($0.app.lastLaunchedAt ?? .distantPast) > ($1.app.lastLaunchedAt ?? .distantPast) }
+        .sorted { lhs, rhs in
+            if lhs.app.isFavorite != rhs.app.isFavorite {
+                return lhs.app.isFavorite
+            }
+            return (lhs.app.lastLaunchedAt ?? .distantPast) > (rhs.app.lastLaunchedAt ?? .distantPast)
+        }
     }
 
     var filteredInstalledApps: [InstalledAppEntry] {
         allInstalledApps.filter { entry in
+            let matchesFav = !favoritesOnly || entry.app.isFavorite
             let matchesCategory = selectedCategory == nil || entry.app.category == selectedCategory
             let matchesSearch = searchText.isEmpty || entry.app.name.localizedCaseInsensitiveContains(searchText)
-            return matchesCategory && matchesSearch
+            return matchesFav && matchesCategory && matchesSearch
         }
     }
 
@@ -186,7 +277,7 @@ final class AppStore {
         }
     }
 
-    // MARK: - Catalog & Steam Installation
+    // MARK: - Catalog & Custom .exe/.msi Installation
 
     func installRecipe(_ recipe: CatalogRecipe, customInstaller: URL? = nil) async {
         if recipe.installerURL == nil && customInstaller == nil {
@@ -220,7 +311,7 @@ final class AppStore {
             selectedBottleID = bottle.id
             selectedDestination = .library
             activeTask = nil
-            statusBanner = "\(recipe.name) is ready to launch."
+            statusBanner = "\(recipe.name) is installed and ready to launch."
         } catch {
             activeTask = nil
             errorMessage = error.localizedDescription
@@ -269,13 +360,42 @@ final class AppStore {
         }
     }
 
-    // MARK: - App Launch, Dock Shortcuts & RAM Reclaim
+    // MARK: - App Launch, Favorites, Dock Shortcuts & RAM Reclaim
 
     func launch(_ entry: InstalledAppEntry) async {
         do {
             _ = try await bottleManager.launchApp(entry.app, in: entry.bottle, hardware: hardware)
+            runningAppIDs.insert(entry.app.id)
             await refreshAll()
             statusBanner = "Launched \(entry.app.name)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func toggleFavorite(for entry: InstalledAppEntry) async {
+        do {
+            var updatedBottle = entry.bottle
+            guard let idx = updatedBottle.pinnedApps.firstIndex(where: { $0.id == entry.app.id }) else { return }
+            updatedBottle.pinnedApps[idx].isFavorite.toggle()
+            try await bottleManager.save(updatedBottle)
+            await refreshAll()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func removeApp(_ entry: InstalledAppEntry) async {
+        do {
+            var updatedBottle = entry.bottle
+            updatedBottle.pinnedApps.removeAll { $0.id == entry.app.id }
+            if entry.app.hasDockShortcut {
+                try? AppLauncherGenerator.removeDockShortcut(for: entry.app)
+            }
+            try await bottleManager.save(updatedBottle)
+            runningAppIDs.remove(entry.app.id)
+            await refreshAll()
+            statusBanner = "Removed \(entry.app.name) from Library."
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -292,7 +412,7 @@ final class AppStore {
             } else {
                 let url = try AppLauncherGenerator.createDockShortcut(for: entry.app, in: entry.bottle)
                 updatedBottle.pinnedApps[idx].hasDockShortcut = true
-                statusBanner = "Created shortcut in ~/Applications/Strata Apps/\(url.lastPathComponent)"
+                statusBanner = "Added \(url.lastPathComponent) to ~/Applications/Strata Apps."
             }
             try await bottleManager.save(updatedBottle)
             await refreshAll()
@@ -303,8 +423,19 @@ final class AppStore {
 
     func reclaimAllMemory() async {
         await bottleManager.reclaimAllMemory()
+        runningAppIDs.removeAll()
         memory = HardwareProfiler.currentMemoryTelemetry()
-        statusBanner = "Stopped idle Windows background processes to free unified memory."
+        statusBanner = "Stopped idle Windows background processes and freed unified memory."
+    }
+
+    func clearDownloadCache() {
+        let fm = FileManager.default
+        if let items = try? fm.contentsOfDirectory(at: StrataPaths.downloadsDirectory, includingPropertiesForKeys: nil) {
+            for item in items {
+                try? fm.removeItem(at: item)
+            }
+        }
+        statusBanner = "Cleared installer download cache."
     }
 
     func setupRuntimeEngine() async {
@@ -357,6 +488,11 @@ final class AppStore {
 
     func openDriveC(for bottle: Bottle) {
         NSWorkspace.shared.open(bottle.driveCURL)
+    }
+
+    func openFolder(_ url: URL) {
+        try? StrataPaths.ensureBaseDirectoriesExist()
+        NSWorkspace.shared.open(url)
     }
 
     /// Handles `strata://launch/<bottleID>/<appID>` links from generated macOS Dock shortcuts.

@@ -35,6 +35,7 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
     public var sizeOnDiskMB: Int?
     public var lastLaunchedAt: Date?
     public var hasDockShortcut: Bool
+    public var isFavorite: Bool
 
     public init(
         id: UUID = UUID(),
@@ -46,7 +47,8 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
         accentHex: String = "#3B82F6",
         sizeOnDiskMB: Int? = nil,
         lastLaunchedAt: Date? = nil,
-        hasDockShortcut: Bool = false
+        hasDockShortcut: Bool = false,
+        isFavorite: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -58,6 +60,7 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
         self.sizeOnDiskMB = sizeOnDiskMB
         self.lastLaunchedAt = lastLaunchedAt
         self.hasDockShortcut = hasDockShortcut
+        self.isFavorite = isFavorite
     }
 
     public func executableURL(in bottle: Bottle) -> URL {
