@@ -419,6 +419,32 @@ public actor BottleManager {
         )
     }
 
+    /// 1-click repair for black windows or stuck Steam UI: clears Chromium/Steam GPU caches
+    /// and re-applies macOS Mac Driver + Steam software WebView registry settings.
+    public func repairDisplayAndSteamCache(
+        for bottle: Bottle,
+        hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac()
+    ) async throws {
+        try? await reclaimMemory(for: bottle)
+
+        let fm = FileManager.default
+        let steamRoot = bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam", isDirectory: true)
+        let cacheDirs = [
+            steamRoot.appendingPathComponent("appcache/httpcache"),
+            steamRoot.appendingPathComponent("config/htmlcache"),
+            bottle.driveCURL.appendingPathComponent("users/crossover/AppData/Local/Steam/htmlcache"),
+            bottle.driveCURL.appendingPathComponent("users/\(NSUserName())/AppData/Local/Steam/htmlcache")
+        ]
+        for dir in cacheDirs where fm.fileExists(atPath: dir.path) {
+            try? fm.removeItem(at: dir)
+        }
+
+        let status = await runtimeManager.inspectRuntime()
+        if status.wineBinaryURL != nil {
+            try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+        }
+    }
+
     /// Reclaims memory across every Strata bottle at once.
     public func reclaimAllMemory() async {
         guard let bottles = try? loadAllBottles() else { return }

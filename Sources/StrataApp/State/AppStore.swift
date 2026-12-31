@@ -446,6 +446,32 @@ final class AppStore {
         statusBanner = "Stopped idle Windows background processes and freed unified memory."
     }
 
+    func repairDisplay(for bottle: Bottle) async {
+        activeTask = ActiveTaskState(title: "Repairing \(bottle.name)", stage: "Clearing GPU/Steam cache & fixing display settings...", progress: 0.5, isRunning: true)
+        do {
+            try await bottleManager.repairDisplayAndSteamCache(for: bottle, hardware: hardware)
+            await refreshAll()
+            activeTask = nil
+            statusBanner = "Repaired display & Steam WebView cache for \"\(bottle.name)\"."
+        } catch {
+            activeTask = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func updateApp(_ updatedApp: WindowsApp, in bottle: Bottle) async {
+        do {
+            var updatedBottle = bottle
+            guard let idx = updatedBottle.pinnedApps.firstIndex(where: { $0.id == updatedApp.id }) else { return }
+            updatedBottle.pinnedApps[idx] = updatedApp
+            try await bottleManager.save(updatedBottle)
+            await refreshAll()
+            statusBanner = "Updated settings for \(updatedApp.name)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func clearDownloadCache() {
         let fm = FileManager.default
         if let items = try? fm.contentsOfDirectory(at: StrataPaths.downloadsDirectory, includingPropertiesForKeys: nil) {

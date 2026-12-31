@@ -70,6 +70,7 @@ struct BottlesView: View {
                     onSave: { updated in Task { await store.updateBottle(updated) } },
                     onOpenDriveC: { store.openDriveC(for: bottle) },
                     onReclaim: { Task { try? await store.bottleManager.reclaimMemory(for: bottle) } },
+                    onRepairDisplay: { Task { await store.repairDisplay(for: bottle) } },
                     onDelete: { Task { await store.deleteBottle(bottle) } }
                 )
                 .id(bottle.id)
@@ -94,6 +95,7 @@ private struct BottleDetailInspector: View {
     let onSave: (Bottle) -> Void
     let onOpenDriveC: () -> Void
     let onReclaim: () -> Void
+    let onRepairDisplay: () -> Void
     let onDelete: () -> Void
 
     init(
@@ -102,6 +104,7 @@ private struct BottleDetailInspector: View {
         onSave: @escaping (Bottle) -> Void,
         onOpenDriveC: @escaping () -> Void,
         onReclaim: @escaping () -> Void,
+        onRepairDisplay: @escaping () -> Void,
         onDelete: @escaping () -> Void
     ) {
         self._draft = State(initialValue: bottle)
@@ -109,6 +112,7 @@ private struct BottleDetailInspector: View {
         self.onSave = onSave
         self.onOpenDriveC = onOpenDriveC
         self.onReclaim = onReclaim
+        self.onRepairDisplay = onRepairDisplay
         self.onDelete = onDelete
     }
 
@@ -125,6 +129,8 @@ private struct BottleDetailInspector: View {
                     }
                     Spacer()
 
+                    Button("Fix Black Screen", action: onRepairDisplay)
+                        .buttonStyle(.bordered)
                     Button("Open C: Drive", action: onOpenDriveC)
                         .buttonStyle(.bordered)
                     Button("Free RAM", action: onReclaim)
