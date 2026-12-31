@@ -1521,6 +1521,10 @@
               <span>OS: macOS 14.0+</span>
               <span>Runtime: Wine + DXMT + DXVK</span>
             </div>
+            <div style="margin-top:16px; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border-radius:10px; background:#0b0d11; border:1px solid var(--hairline); font-family:var(--font-mono); font-size:12px;">
+              <span id="one-line-cmd" style="overflow-x:auto; white-space:nowrap; color:var(--silver);">cd ~/Downloads/Strata-Bundle && ./install.sh</span>
+              <button type="button" class="btn btn-primary btn-sm" id="copy-cmd-btn" onclick="copyInstallCmd()">Copy</button>
+            </div>
             <div id="dmg-download-status" style="margin-top:14px; font-size:13px; color:var(--success); display:none;"></div>
           </div>
 
@@ -1750,6 +1754,14 @@
           status.textContent = 'Preview mode: Build Strata-1.0.0-arm64.dmg on your Mac with ./Scripts/build-dmg.sh (auto-copied to Website/downloads/).';
         }
       }
+    }
+
+    function copyInstallCmd() {
+      const cmd = document.getElementById('one-line-cmd').textContent;
+      if (navigator.clipboard) navigator.clipboard.writeText(cmd).catch(() => {});
+      const btn = document.getElementById('copy-cmd-btn');
+      btn.textContent = 'Copied';
+      setTimeout(() => btn.textContent = 'Copy', 1800);
     }
 
     function copyLicenseKey() {
