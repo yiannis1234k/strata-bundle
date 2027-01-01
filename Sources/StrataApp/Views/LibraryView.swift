@@ -144,6 +144,7 @@ struct LibraryView: View {
                                 entry: entry,
                                 isRunning: store.runningAppIDs.contains(entry.app.id),
                                 onLaunch: { Task { await store.launch(entry) } },
+                                onQuit: { Task { await store.quit(entry) } },
                                 onToggleFavorite: { Task { await store.toggleFavorite(for: entry) } },
                                 onToggleDock: { Task { await store.toggleDockShortcut(for: entry) } },
                                 onOpenDriveC: { store.openDriveC(for: entry.bottle) },
@@ -158,6 +159,7 @@ struct LibraryView: View {
                                 entry: entry,
                                 isRunning: store.runningAppIDs.contains(entry.app.id),
                                 onLaunch: { Task { await store.launch(entry) } },
+                                onQuit: { Task { await store.quit(entry) } },
                                 onToggleFavorite: { Task { await store.toggleFavorite(for: entry) } },
                                 onToggleDock: { Task { await store.toggleDockShortcut(for: entry) } },
                                 onRemove: { Task { await store.removeApp(entry) } }
@@ -234,6 +236,7 @@ private struct AppTileCard: View {
     let entry: InstalledAppEntry
     let isRunning: Bool
     let onLaunch: () -> Void
+    let onQuit: () -> Void
     let onToggleFavorite: () -> Void
     let onToggleDock: () -> Void
     let onOpenDriveC: () -> Void
@@ -293,9 +296,16 @@ private struct AppTileCard: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(isRunning ? "Focus" : "Launch", action: onLaunch)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                if isRunning {
+                    Button("Quit", role: .destructive, action: onQuit)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.small)
+                } else {
+                    Button("Launch", action: onLaunch)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
             }
         }
         .strataCard(padding: 16)
@@ -306,6 +316,7 @@ private struct AppListRow: View {
     let entry: InstalledAppEntry
     let isRunning: Bool
     let onLaunch: () -> Void
+    let onQuit: () -> Void
     let onToggleFavorite: () -> Void
     let onToggleDock: () -> Void
     let onRemove: () -> Void
@@ -344,9 +355,16 @@ private struct AppListRow: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-            Button(isRunning ? "Focus" : "Launch", action: onLaunch)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            if isRunning {
+                Button("Quit", role: .destructive, action: onQuit)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+            } else {
+                Button("Launch", action: onLaunch)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
 
             Button(role: .destructive, action: onRemove) {
                 Image(systemName: "trash")

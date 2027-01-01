@@ -46,6 +46,37 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "dmg=Strata-${VER}-arm64.dmg" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch real official Marketplace app icons
+        run: |
+          mkdir -p Resources/CatalogIcons
+          fetch_png() {
+            local id="$1"; shift
+            for url in "$@"; do
+              if curl -fsSL -A "Strata-macOS/1.9 (https://github.com/yiannis1234k/strata-bundle)" "$url" -o "Resources/CatalogIcons/${id}.png" 2>/dev/null; then
+                if file "Resources/CatalogIcons/${id}.png" | grep -qi "PNG image"; then
+                  echo "[OK] Bundled real icon for ${id}"
+                  return 0
+                fi
+              fi
+              rm -f "Resources/CatalogIcons/${id}.png"
+            done
+            echo "[WARN] Could not fetch icon for ${id}"
+          }
+          fetch_png "steam" \
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/8/83/Steam_icon_logo.svg/256px-Steam_icon_logo.svg.png" \
+            "https://cdn.fastly.steamstatic.com/store/home/store_home_share.jpg"
+          fetch_png "epic-games" \
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Epic_Games_logo.svg/256px-Epic_Games_logo.svg.png"
+          fetch_png "notepad-plus-plus" \
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/Notepad%2B%2B_Logo.svg/256px-Notepad%2B%2B_Logo.svg.png"
+          fetch_png "heidisql" \
+            "https://www.heidisql.com/images/heidisql-logo-256.png"
+          fetch_png "7zip" \
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/7-Zip_Icon.svg/256px-7-Zip_Icon.svg.png"
+          fetch_png "foobar2000" \
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/3/39/Foobar2000_logo.svg/256px-Foobar2000_logo.svg.png"
+          ls -lh Resources/CatalogIcons/
+
       - name: Install create-dmg
         run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg
 

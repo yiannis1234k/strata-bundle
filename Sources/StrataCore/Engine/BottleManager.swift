@@ -137,13 +137,13 @@ public actor BottleManager {
         return bottle
     }
 
-    /// Pre-warms `wineserver -p=45` in the background so subsequent app launches start in ~1 second instead of cold-booting Wine.
+    /// Pre-warms `wineserver -p=120` in the background so subsequent app launches start in ~1 second instead of cold-booting Wine.
     public func warmUpServer(for bottle: Bottle) async {
         let status = await runtimeManager.inspectRuntime()
         guard let server = status.wineServerURL else { return }
         _ = try? await runner.launchDetached(
             executableURL: server,
-            arguments: ["-p=45"],
+            arguments: ["-p=120"],
             environment: ["WINEPREFIX": bottle.directoryURL.path],
             workingDirectory: bottle.directoryURL
         )
@@ -419,8 +419,11 @@ public actor BottleManager {
         let isEpic = lowerExe.hasSuffix("epicgameslauncher.exe")
 
         if isSteam {
-            // Re-apply per-app AppDefaults & anti-black-screen registry keys automatically
-            try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v19")
+            if !FileManager.default.fileExists(atPath: regMarker.path) {
+                try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+                try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
+            }
 
             let requiredSteamFlags = [
                 "-no-cef-sandbox",
@@ -441,8 +444,11 @@ public actor BottleManager {
             env["STEAM_DISABLE_GPU_COMPOSITING"] = "1"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         } else if isEpic {
-            // Epic Games Launcher requires -opengl under Wine on macOS to prevent black/blank Slate UI
-            try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v19")
+            if !FileManager.default.fileExists(atPath: regMarker.path) {
+                try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+                try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
+            }
             for flag in ["-opengl", "-SkipBuildPatchPrereq"] where !args.contains(flag) {
                 args.append(flag)
             }
@@ -464,6 +470,37 @@ public actor BottleManager {
         try save(updated)
 
         return pid
+    }
+
+    /// Cleanly quits a running Windows app (graceful shutdown for Steam, then terminates the bottle's Wine process).
+    public func quitApp(_ app: WindowsApp, in bottle: Bottle, pid: Int32? = nil) async {
+        let lowerExe = app.relativeExecutablePath.lowercased()
+        let status = await runtimeManager.inspectRuntime()
+
+        if lowerExe.hasSuffix("steam.exe"), let wineBinary = status.wineBinaryURL {
+            let exeURL = app.executableURL(in: bottle)
+            _ = try? await runner.run(
+                executableURL: wineBinary,
+                arguments: [exeURL.path, "-shutdown"],
+                environment: ["WINEPREFIX": bottle.directoryURL.path, "WINEDEBUG": "-all"]
+            )
+            try? await Task.sleep(for: .milliseconds(900))
+        }
+
+        if let pid, pid > 0 {
+            _ = try? await runner.run(
+                executableURL: URL(fileURLWithPath: "/bin/kill"),
+                arguments: ["-TERM", "\(pid)"]
+            )
+        }
+
+        if let server = status.wineServerURL {
+            _ = try? await runner.run(
+                executableURL: server,
+                arguments: ["-k"],
+                environment: ["WINEPREFIX": bottle.directoryURL.path]
+            )
+        }
     }
 
     /// Gracefully shuts down Steam (so it saves login & library state) before stopping `wineserver`,

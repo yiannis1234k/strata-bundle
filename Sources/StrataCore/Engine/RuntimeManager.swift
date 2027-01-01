@@ -111,8 +111,8 @@ public actor RuntimeManager {
             }
         }
 
-        var wineVersion: String?
-        if let foundWine {
+        var wineVersion: String? = (cachedStatus?.wineBinaryURL == foundWine) ? cachedStatus?.wineVersion : nil
+        if let foundWine, wineVersion == nil {
             if let result = try? await runner.run(executableURL: foundWine, arguments: ["--version"]),
                result.succeeded {
                 wineVersion = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)

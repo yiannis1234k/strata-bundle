@@ -101,6 +101,7 @@ final class AppStore {
         didSet { UserDefaults.standard.set(launchAtLogin, forKey: "com.strata.launchAtLogin") }
     }
     var runningAppIDs: Set<UUID> = []
+    var runningAppPIDs: [UUID: Int32] = [:]
 
     // Engine & Licensing State
     var hardware: MacHardwareProfile
@@ -492,13 +493,22 @@ final class AppStore {
 
     func launch(_ entry: InstalledAppEntry) async {
         do {
-            _ = try await bottleManager.launchApp(entry.app, in: entry.bottle, hardware: hardware)
+            let pid = try await bottleManager.launchApp(entry.app, in: entry.bottle, hardware: hardware)
             runningAppIDs.insert(entry.app.id)
-            await refreshAll()
+            runningAppPIDs[entry.app.id] = pid
             statusBanner = "Launched \(entry.app.name)."
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func quit(_ entry: InstalledAppEntry) async {
+        let pid = runningAppPIDs[entry.app.id]
+        runningAppIDs.remove(entry.app.id)
+        runningAppPIDs.removeValue(forKey: entry.app.id)
+        await bottleManager.quitApp(entry.app, in: entry.bottle, pid: pid)
+        memory = HardwareProfiler.currentMemoryTelemetry()
+        statusBanner = "Quit \(entry.app.name) and freed its container memory."
     }
 
     func toggleFavorite(for entry: InstalledAppEntry) async {

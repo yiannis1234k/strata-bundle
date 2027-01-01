@@ -6,7 +6,7 @@ set -euo pipefail
 # Run on macOS 14+ (or GitHub Actions macos-15 arm64 runner).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${STRATA_VERSION:-1.8.0}"
+VERSION="${STRATA_VERSION:-1.9.0}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Strata.app"
 DMG_PATH="$DIST_DIR/Strata-${VERSION}-arm64.dmg"
@@ -28,6 +28,12 @@ cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp "$ROOT_DIR/Resources/AppIcon.png" "$APP_BUNDLE/Contents/Resources/AppIcon.png"
 cp "$ROOT_DIR/Resources/AppIcon.svg" "$APP_BUNDLE/Contents/Resources/AppIcon.svg"
+
+# Bundle real official Marketplace / Discover icons directly into Strata.app for 0ms instant loading
+if [[ -d "$ROOT_DIR/Resources/CatalogIcons" ]] && [[ -n "$(ls -A "$ROOT_DIR/Resources/CatalogIcons" 2>/dev/null)" ]]; then
+  echo "Bundling real Marketplace app icons into Strata.app..."
+  cp -R "$ROOT_DIR/Resources/CatalogIcons" "$APP_BUNDLE/Contents/Resources/CatalogIcons"
+fi
 
 # Bundle DXMT + DXVK (+ Wine if present on host) directly inside Strata.app
 HOST_RUNTIME="$HOME/Library/Application Support/Strata/Runtime"
@@ -60,7 +66,7 @@ else
   codesign --force --deep --sign - "$APP_BUNDLE"
 fi
 
-echo "=== Packaging styled native macOS DMG at $DMG_PATH ==="
+echo "=== Packaging flagship Apple Silicon ULFO macOS DMG at $DMG_PATH ==="
 STAGING="$DIST_DIR/dmg-staging"
 rm -rf "$STAGING"
 mkdir -p "$STAGING"
@@ -78,20 +84,20 @@ if command -v create-dmg >/dev/null 2>&1; then
     --background "$BG_IMG" \
     --window-pos 200 140 \
     --window-size 660 420 \
-    --icon-size 120 \
+    --icon-size 124 \
     --text-size 14 \
-    --icon "Strata.app" 175 205 \
+    --icon "Strata.app" 175 212 \
     --hide-extension "Strata.app" \
-    --app-drop-link 485 205 \
+    --app-drop-link 485 212 \
+    --format ULFO \
     --no-internet-enable \
     "$DMG_PATH" \
     "$STAGING"
 else
-  # Pure hdiutil fallback (native macOS UDZO — still mounts instantly!)
   ln -s /Applications "$STAGING/Applications"
   hdiutil create -volname "Strata" \
     -srcfolder "$STAGING" \
-    -ov -format UDZO \
+    -ov -format ULFO \
     "$DMG_PATH"
 fi
 
