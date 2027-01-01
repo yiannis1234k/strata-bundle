@@ -9,19 +9,40 @@ public struct RuntimeStatus: Equatable, Sendable {
     public let isDXMTInstalled: Bool
     public let isDXVKInstalled: Bool
     public let isUserD3DMetalInstalled: Bool
+    public let isCrossOverEngine: Bool
+
+    public init(
+        isRosettaReady: Bool,
+        wineBinaryURL: URL?,
+        wineServerURL: URL?,
+        wineVersion: String?,
+        isDXMTInstalled: Bool,
+        isDXVKInstalled: Bool,
+        isUserD3DMetalInstalled: Bool,
+        isCrossOverEngine: Bool = false
+    ) {
+        self.isRosettaReady = isRosettaReady
+        self.wineBinaryURL = wineBinaryURL
+        self.wineServerURL = wineServerURL
+        self.wineVersion = wineVersion
+        self.isDXMTInstalled = isDXMTInstalled
+        self.isDXVKInstalled = isDXVKInstalled
+        self.isUserD3DMetalInstalled = isUserD3DMetalInstalled
+        self.isCrossOverEngine = isCrossOverEngine
+    }
 
     public var isCoreReady: Bool {
         isRosettaReady && wineBinaryURL != nil && wineServerURL != nil
     }
 
     public var isFullyReady: Bool {
-        isCoreReady && isDXMTInstalled && isDXVKInstalled
+        isCoreReady && isCrossOverEngine && isDXMTInstalled && isDXVKInstalled
     }
 
     public var missingComponents: [String] {
         var list: [String] = []
         if !isRosettaReady { list.append("Rosetta 2") }
-        if wineBinaryURL == nil { list.append("Wine Engine") }
+        if wineBinaryURL == nil || !isCrossOverEngine { list.append("Strata CrossOver-Grade Wine Engine") }
         if !isDXMTInstalled { list.append("DXMT Metal Layer") }
         if !isDXVKInstalled { list.append("DXVK") }
         return list
@@ -37,7 +58,7 @@ public enum RuntimeError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .wineMissing:
-            return "Strata Engine is not set up yet. Click \"Set Up Engine\" in Strata to download Rosetta 2, Wine, and DXMT automatically."
+            return "Strata Engine is not set up yet. Click \"Install Automatically\" in Strata to download the CrossOver-grade Wine engine and DXMT."
         case .rosettaRequired:
             return "Rosetta 2 is required on Apple Silicon Macs to translate x86-64 Windows apps."
         case .invalidD3DMetalBundle:
@@ -57,9 +78,13 @@ private struct GitHubRelease: Decodable {
     let assets: [Asset]
 }
 
-/// Discovers, verifies, and automatically installs the open-source Strata translation stack
-/// (Rosetta 2, Wine, DXMT, and DXVK) directly inside the app — zero Terminal required.
+/// Discovers, verifies, and automatically installs the open-source CrossOver-grade Strata translation stack
+/// (Rosetta 2, Patched CrossOver/Sikarugir Wine 11 with MSync + Metal macdrv, DXMT, and DXVK) directly inside the app.
 public actor RuntimeManager {
+    /// Open-source LGPL CrossOver-grade Wine 11 engine with MSync, Metal macdrv visibility, and Steam/Epic fixes built in.
+    public static let crossOverEngineURL = URL(string: "https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineSikarugir11.0_2.tar.xz")!
+    public static let crossOverFallbackURL = URL(string: "https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineCX24.0.7_7.tar.xz")!
+
     private let runner: ProcessRunner
     private var cachedStatus: RuntimeStatus?
 
@@ -67,8 +92,7 @@ public actor RuntimeManager {
         self.runner = runner
     }
 
-    /// Probes the app bundle, ~/Library/Application Support/Strata/Runtime, and common macOS Wine paths.
-    /// Uses an in-memory cache by default so launching apps never stalls waiting on `wine64 --version`.
+    /// Probes Strata's CrossOver-grade engine first, then bundled/system fallbacks.
     public func inspectRuntime(forceRefresh: Bool = false) async -> RuntimeStatus {
         if !forceRefresh, let cachedStatus, cachedStatus.isFullyReady {
             return cachedStatus
@@ -77,25 +101,28 @@ public actor RuntimeManager {
         let fm = FileManager.default
         let hw = HardwareProfiler.detectCurrentMac()
 
-        let candidateWineRoots: [URL] = [
-            // 1. Bundled directly inside Strata.app/Contents/Resources/Runtime/wine (self-contained DMG builds)
-            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/wine"),
-            // 2. Strata-managed runtime in Application Support (downloaded in-app)
-            StrataPaths.wineDirectory,
-            // 3. System / Homebrew Wine builds
-            URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine"),
-            URL(fileURLWithPath: "/Applications/Wine Devel.app/Contents/Resources/wine"),
-            URL(fileURLWithPath: "/Applications/Wine Staging.app/Contents/Resources/wine"),
-            URL(fileURLWithPath: "/Applications/Wine Crossover.app/Contents/Resources/wine"),
-            URL(fileURLWithPath: "/opt/homebrew"),
-            URL(fileURLWithPath: "/usr/local")
+        let candidateWineRoots: [(url: URL, isCX: Bool)] = [
+            // 1. Strata CrossOver-grade Wine engine (MSync + winemac Metal + Steam/Epic fixes)
+            (StrataPaths.wineCXDirectory, true),
+            // 2. Bundled directly inside Strata.app/Contents/Resources/Runtime/wine
+            (Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/wine"), true),
+            // 3. Installed Wine Crossover.app (if present)
+            (URL(fileURLWithPath: "/Applications/Wine Crossover.app/Contents/Resources/wine"), true),
+            // 4. Legacy Strata Wine or plain Wine Stable (triggers 1-click upgrade banner to CrossOver-grade engine)
+            (StrataPaths.wineDirectory, false),
+            (URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine"), false),
+            (URL(fileURLWithPath: "/Applications/Wine Devel.app/Contents/Resources/wine"), false),
+            (URL(fileURLWithPath: "/Applications/Wine Staging.app/Contents/Resources/wine"), false),
+            (URL(fileURLWithPath: "/opt/homebrew"), false),
+            (URL(fileURLWithPath: "/usr/local"), false)
         ]
 
         var foundWine: URL?
         var foundServer: URL?
+        var foundIsCX = false
 
-        for root in candidateWineRoots {
-            let bin = root.appendingPathComponent("bin")
+        for candidate in candidateWineRoots {
+            let bin = candidate.url.appendingPathComponent("bin")
             let wine64 = bin.appendingPathComponent("wine64")
             let wine = bin.appendingPathComponent("wine")
             let server = bin.appendingPathComponent("wineserver")
@@ -103,10 +130,12 @@ public actor RuntimeManager {
             if fm.isExecutableFile(atPath: wine64.path), fm.isExecutableFile(atPath: server.path) {
                 foundWine = wine64
                 foundServer = server
+                foundIsCX = candidate.isCX
                 break
             } else if fm.isExecutableFile(atPath: wine.path), fm.isExecutableFile(atPath: server.path) {
                 foundWine = wine
                 foundServer = server
+                foundIsCX = candidate.isCX
                 break
             }
         }
@@ -135,7 +164,8 @@ public actor RuntimeManager {
             wineVersion: wineVersion,
             isDXMTInstalled: dxmtReady,
             isDXVKInstalled: dxvkReady,
-            isUserD3DMetalInstalled: fm.fileExists(atPath: userD3DM.path)
+            isUserD3DMetalInstalled: fm.fileExists(atPath: userD3DM.path),
+            isCrossOverEngine: foundIsCX
         )
         self.cachedStatus = status
         return status
@@ -178,13 +208,13 @@ public actor RuntimeManager {
             onLog?("[OK] Rosetta 2 is already installed.\n")
         }
 
-        // 2. Download Wine, DXMT, and DXVK concurrently using FastDownloader (6 parallel streams per archive)
-        let needWine = status.wineBinaryURL == nil
+        // 2. Download CrossOver-grade Wine Engine, DXMT, and DXVK concurrently using FastDownloader (6 parallel streams)
+        let needWine = status.wineBinaryURL == nil || !status.isCrossOverEngine
         let needDXMT = !status.isDXMTInstalled
         let needDXVK = !status.isDXVKInstalled
 
         if needWine || needDXMT || needDXVK {
-            onProgress?("Downloading Strata Engine components in parallel...", 0.35)
+            onProgress?("Downloading CrossOver-Grade Strata Engine (6-stream)...", 0.35)
             try await withThrowingTaskGroup(of: Void.self) { group in
                 if needWine {
                     group.addTask {
@@ -216,7 +246,7 @@ public actor RuntimeManager {
                 try await group.waitForAll()
             }
         } else {
-            onLog?("[OK] Wine, DXMT, and DXVK are already installed.\n")
+            onLog?("[OK] CrossOver-Grade Wine Engine, DXMT, and DXVK are ready.\n")
         }
 
         onProgress?("Strata Engine Ready", 1.0)
@@ -240,61 +270,49 @@ public actor RuntimeManager {
         }
     }
 
-    /// Downloads a self-contained macOS Wine runtime archive (no Homebrew required) using multi-stream FastDownloader.
+    /// Downloads the open-source CrossOver-grade Wine 11 macOS engine (with MSync, Metal macdrv visibility,
+    /// and Steam/Epic UI fixes) using 6-stream FastDownloader.
     private func installWineRuntime(onLog: (@Sendable (String) -> Void)? = nil) async throws {
         let fm = FileManager.default
-
-        // Fast path: if Wine Stable.app is already installed on the Mac, copy it cleanly.
-        let systemWine = URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine")
-        if fm.fileExists(atPath: systemWine.path) {
-            if fm.fileExists(atPath: StrataPaths.wineDirectory.path) {
-                try fm.removeItem(at: StrataPaths.wineDirectory)
-            }
-            try fm.copyItem(at: systemWine, to: StrataPaths.wineDirectory)
-            onLog?("Copied local macOS Wine runtime into Strata.\n")
-            return
-        }
-
-        onLog?("Fetching latest macOS Wine runtime release...\n")
-        let release = try await fetchLatestGitHubRelease(repo: "Gcenx/macOS_Wine_builds")
-        guard let asset = release.assets.first(where: {
-            $0.name.lowercased().contains("wine-stable") && $0.name.hasSuffix(".tar.xz")
-        }) ?? release.assets.first(where: { $0.name.hasSuffix(".tar.xz") || $0.name.hasSuffix(".tar.gz") }),
-              let downloadURL = URL(string: asset.browser_download_url) else {
-            throw RuntimeError.downloadFailed("Wine Engine")
-        }
-
-        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent(asset.name)
+        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("Strata-WineCX-Engine.tar.xz")
         defer { try? fm.removeItem(at: archiveDest) }
 
-        onLog?("Fast-downloading \(asset.name) (multi-stream)...\n")
-        try await FastDownloader.shared.download(from: downloadURL, to: archiveDest, streams: 6)
+        onLog?("Fast-downloading CrossOver-Grade Wine 11 engine (6 parallel streams)...\n")
+        do {
+            try await FastDownloader.shared.download(from: Self.crossOverEngineURL, to: archiveDest, streams: 6)
+        } catch {
+            onLog?("Primary mirror unavailable, switching to CrossOver 24.0.7 engine...\n")
+            try await FastDownloader.shared.download(from: Self.crossOverFallbackURL, to: archiveDest, streams: 6)
+        }
 
-        let stagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-extract-\(UUID().uuidString)", isDirectory: true)
+        let stagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-cx-extract-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: stagingDir) }
 
-        onLog?("Extracting Wine runtime...\n")
+        onLog?("Extracting CrossOver-Grade Wine engine...\n")
         let tarResult = try await runner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
             arguments: ["-xf", archiveDest.path, "-C", stagingDir.path],
             onOutput: onLog
         )
         guard tarResult.succeeded else {
-            throw RuntimeError.downloadFailed("Wine extraction")
+            throw RuntimeError.downloadFailed("CrossOver-Grade Wine extraction")
         }
 
-        let wineRoot = findWineRoot(inside: stagingDir) ?? stagingDir
-        if fm.fileExists(atPath: StrataPaths.wineDirectory.path) {
-            try fm.removeItem(at: StrataPaths.wineDirectory)
+        guard let wineRoot = findWineRoot(inside: stagingDir) else {
+            throw RuntimeError.downloadFailed("CrossOver-Grade Wine binary layout")
         }
-        try fm.moveItem(at: wineRoot, to: StrataPaths.wineDirectory)
+
+        if fm.fileExists(atPath: StrataPaths.wineCXDirectory.path) {
+            try fm.removeItem(at: StrataPaths.wineCXDirectory)
+        }
+        try fm.moveItem(at: wineRoot, to: StrataPaths.wineCXDirectory)
 
         _ = try? await runner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/xattr"),
-            arguments: ["-dr", "com.apple.quarantine", StrataPaths.wineDirectory.path]
+            arguments: ["-dr", "com.apple.quarantine", StrataPaths.wineCXDirectory.path]
         )
-        onLog?("Strata Wine Engine installed.\n")
+        onLog?("[OK] CrossOver-Grade Strata Wine Engine installed!\n")
     }
 
     private func installGitHubTarball(

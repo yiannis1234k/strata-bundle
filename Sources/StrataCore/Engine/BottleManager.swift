@@ -166,12 +166,21 @@ public actor BottleManager {
 
         env["WINEPREFIX"] = bottle.directoryURL.path
 
-        if let wineBinDir = runtime?.wineBinaryURL?.deletingLastPathComponent().path {
+        if let wineBinDir = runtime?.wineBinaryURL?.deletingLastPathComponent() {
             let currentPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
-            env["PATH"] = "\(wineBinDir):\(currentPath)"
-        }
+            env["PATH"] = "\(wineBinDir.path):\(currentPath)"
 
-        if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
+            let wineRoot = wineBinDir.deletingLastPathComponent()
+            var libPaths: [String] = [
+                wineRoot.appendingPathComponent("lib").path,
+                wineRoot.appendingPathComponent("lib/external").path,
+                "/usr/lib"
+            ]
+            if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
+                libPaths.insert(StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path, at: 0)
+            }
+            env["DYLD_FALLBACK_LIBRARY_PATH"] = libPaths.joined(separator: ":")
+        } else if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
             let extLib = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path
             env["DYLD_FALLBACK_LIBRARY_PATH"] = extLib
         }

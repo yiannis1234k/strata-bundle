@@ -34,21 +34,21 @@ struct LibraryView: View {
                     .controlSize(.large)
                 }
 
-                // Automatic In-App Engine Setup Banner (zero Terminal needed)
+                // Automatic In-App CrossOver-Grade Engine Setup / Upgrade Banner
                 if let status = store.runtimeStatus, !status.isFullyReady {
                     HStack(spacing: 14) {
-                        Image(systemName: "arrow.down.circle.fill")
+                        Image(systemName: "bolt.shield.fill")
                             .font(.title2)
                             .foregroundStyle(Color(hex: "#3B82F6"))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Set Up Strata Engine")
+                            Text(status.isCoreReady && !status.isCrossOverEngine ? "Upgrade to CrossOver-Grade Engine (Fixes Black Screen)" : "Set Up Strata Engine")
                                 .font(.headline)
-                            Text("Needed on this Mac: \(status.missingComponents.joined(separator: ", ")). Strata downloads and configures everything automatically.")
+                            Text("Needed on this Mac: \(status.missingComponents.joined(separator: ", ")). Downloads fast in 6 parallel streams — zero Terminal.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Install Automatically") {
+                        Button(status.isCoreReady && !status.isCrossOverEngine ? "Upgrade Now" : "Install Automatically") {
                             Task { await store.setupRuntimeEngine() }
                         }
                         .buttonStyle(.borderedProminent)

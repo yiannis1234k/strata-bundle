@@ -20,6 +20,11 @@ public enum StrataPaths {
         runtimeDirectory.appendingPathComponent("wine", isDirectory: true)
     }
 
+    /// CrossOver-grade patched Wine engine (MSync + winemac Metal visibility + Steam/Epic UI fixes).
+    public static var wineCXDirectory: URL {
+        runtimeDirectory.appendingPathComponent("wine-cx", isDirectory: true)
+    }
+
     public static var dxmtDirectory: URL {
         runtimeDirectory.appendingPathComponent("dxmt", isDirectory: true)
     }
