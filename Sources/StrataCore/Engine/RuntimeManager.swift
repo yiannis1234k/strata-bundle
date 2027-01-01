@@ -396,7 +396,7 @@ public actor RuntimeManager {
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 try await FastDownloader.shared.download(
-                    from: Self.wineCX14URL,
+                    from: RuntimeManager.wineCX14URL,
                     to: wineArchive,
                     streams: 6,
                     expectedFormat: .gzipArchive
@@ -404,7 +404,7 @@ public actor RuntimeManager {
             }
             group.addTask {
                 try await FastDownloader.shared.download(
-                    from: Self.wineCX14FrameworksURL,
+                    from: RuntimeManager.wineCX14FrameworksURL,
                     to: fwArchive,
                     streams: 6,
                     expectedFormat: .xzArchive
