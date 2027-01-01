@@ -506,19 +506,11 @@ public actor BottleManager {
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         }
 
-        let launchExecutable: URL
-        let launchArguments: [String]
-        if hardware.isAppleSilicon && FileManager.default.isExecutableFile(atPath: "/usr/bin/arch") {
-            launchExecutable = URL(fileURLWithPath: "/usr/bin/arch")
-            launchArguments = ["-x86_64", wineBinary.path] + args
-        } else {
-            launchExecutable = wineBinary
-            launchArguments = args
-        }
-
+        // Launch wineBinary directly (it is an x86_64 Mach-O binary so Rosetta 2 translates it automatically).
+        // Never wrap with /usr/bin/arch, because SIP strips DYLD_FALLBACK_LIBRARY_PATH from /usr/bin/* binaries.
         let pid = try await runner.launchDetached(
-            executableURL: launchExecutable,
-            arguments: launchArguments,
+            executableURL: wineBinary,
+            arguments: args,
             environment: env,
             workingDirectory: exeURL.deletingLastPathComponent()
         )
