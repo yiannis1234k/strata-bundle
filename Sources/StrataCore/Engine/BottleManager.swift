@@ -578,31 +578,47 @@ public actor BottleManager {
         }
         let wrapperSize = (try? fm.attributesOfItem(atPath: wrapperSource.path)[.size] as? NSNumber)?.int64Value ?? 0
 
-        let cefDirs = [
-            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/bin/cef/cef.win7x64", isDirectory: true),
-            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/bin/cef/cef.win7", isDirectory: true)
-        ]
+        let cefRoot = bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/bin/cef", isDirectory: true)
+        var targetExes: [URL] = []
+        if let enumerator = fm.enumerator(at: cefRoot, includingPropertiesForKeys: nil) {
+            for case let fileURL as URL in enumerator {
+                if fileURL.lastPathComponent.caseInsensitiveCompare("steamwebhelper.exe") == .orderedSame {
+                    targetExes.append(fileURL)
+                }
+            }
+        }
 
-        for dir in cefDirs {
-            let targetExe = dir.appendingPathComponent("steamwebhelper.exe")
-            let realExe = dir.appendingPathComponent("steamwebhelper_real.exe")
+        for targetExe in targetExes {
+            let realExe = targetExe.deletingLastPathComponent().appendingPathComponent("steamwebhelper_real.exe")
             guard fm.fileExists(atPath: targetExe.path) else { continue }
 
             let currentSize = (try? fm.attributesOfItem(atPath: targetExe.path)[.size] as? NSNumber)?.int64Value ?? 0
-            // If current steamwebhelper.exe is already our tiny wrapper, leave it in place
-            if currentSize == wrapperSize && fm.fileExists(atPath: realExe.path) {
+            let realSize = (try? fm.attributesOfItem(atPath: realExe.path)[.size] as? NSNumber)?.int64Value ?? 0
+
+            // Already running the exact current wrapper and real binary is backed up
+            if currentSize == wrapperSize && realSize > 500_000 {
                 continue
             }
 
-            // Back up Valve's real steamwebhelper.exe (or updated one) to steamwebhelper_real.exe
-            if fm.fileExists(atPath: realExe.path) {
-                try? fm.removeItem(at: realExe)
-            }
             do {
-                try fm.moveItem(at: targetExe, to: realExe)
+                if currentSize > 500_000 {
+                    // Valve installed or updated the real steamwebhelper.exe — back it up cleanly
+                    if fm.fileExists(atPath: realExe.path) {
+                        try? fm.removeItem(at: realExe)
+                    }
+                    try fm.moveItem(at: targetExe, to: realExe)
+                } else if realSize > 500_000 {
+                    // Upgrading from an older Strata wrapper — keep realExe intact and replace targetExe
+                    try fm.removeItem(at: targetExe)
+                } else {
+                    // Safety fallback: move targetExe aside if realExe isn't present
+                    if fm.fileExists(atPath: realExe.path) {
+                        try? fm.removeItem(at: realExe)
+                    }
+                    try fm.moveItem(at: targetExe, to: realExe)
+                }
                 try fm.copyItem(at: wrapperSource, to: targetExe)
             } catch {
-                // Restore if anything failed mid-swap
                 if !fm.fileExists(atPath: targetExe.path), fm.fileExists(atPath: realExe.path) {
                     try? fm.moveItem(at: realExe, to: targetExe)
                 }

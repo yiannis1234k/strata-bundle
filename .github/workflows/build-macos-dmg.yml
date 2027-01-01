@@ -93,7 +93,7 @@ jobs:
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg mingw-w64
           mkdir -p Resources/Helpers
-          x86_64-w64-mingw32-gcc -O2 -mwindows -municode \
+          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -static -lshell32 -mwindows \
             -o Resources/Helpers/steamwebhelper_wrapper.exe \
             Helpers/steamwebhelper_wrapper.c
           ls -lh Resources/Helpers/steamwebhelper_wrapper.exe
