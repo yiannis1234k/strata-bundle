@@ -1040,6 +1040,7 @@ public actor BottleManager {
             cacheDirs.append(root.appendingPathComponent("appcache/httpcache"))
             cacheDirs.append(root.appendingPathComponent("config/htmlcache"))
             cacheDirs.append(root.appendingPathComponent("cefdata"))
+            cacheDirs.append(root.appendingPathComponent("steamapps/temp"))
         }
 
         for dir in cacheDirs where fm.fileExists(atPath: dir.path) {
@@ -1083,7 +1084,7 @@ public actor BottleManager {
     }
 
     /// Prevents Steam game downloads from stalling at 0 bytes/s under Wine by disabling flaky HTTP/2 download streams
-    /// and allowing Steam to open multiple fast CDN connections cleanly.
+    /// and allowing Steam to open multiple fast HTTP/1.1 CDN connections cleanly.
     private func ensureSteamDownloadConfig(in steamDir: URL, forceRewrite: Bool = false) {
         let fm = FileManager.default
         let cfgURL = steamDir.appendingPathComponent("steam_dev.cfg")
@@ -1094,6 +1095,7 @@ public actor BottleManager {
         @nClientDownloadEnableHTTP2PlatformWindows 0
         @fDownloadRateImprovementToAddAnotherConnection 1.0
         @cMaxContentServersToRequest 12
+        @nClientDownloadEnableChunkedDownloads 1
         """
         try? content.write(to: cfgURL, atomically: true, encoding: .utf8)
     }

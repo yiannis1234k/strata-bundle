@@ -232,9 +232,12 @@ public struct BottleSettings: Codable, Equatable, Sendable {
 
     public static func recommended(for preset: BottlePreset, hardware: MacHardwareProfile) -> BottleSettings {
         let isCompact8GB = hardware.tier == .compact8GB
+        let backend: GraphicsBackend = (!hardware.isAppleSilicon && preset.defaultBackend == .dxmt)
+            ? .dxvk
+            : preset.defaultBackend
         return BottleSettings(
             windowsVersion: preset.defaultWindowsVersion,
-            graphicsBackend: preset.defaultBackend,
+            graphicsBackend: backend,
             syncMode: .msync,
             retinaMode: preset == .productivity,
             dpiScale: preset == .productivity ? 144 : 96,

@@ -6,16 +6,20 @@ set -euo pipefail
 # Run on macOS 14+ (or GitHub Actions macos-15 arm64 runner).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${STRATA_VERSION:-2.9.0}"
+VERSION="${STRATA_VERSION:-3.0.0}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Strata.app"
 DMG_PATH="$DIST_DIR/Strata-${VERSION}-arm64.dmg"
 
-echo "=== Building Strata v${VERSION} (Release · Apple Silicon arm64) ==="
+echo "=== Building Strata v${VERSION} (Release · Universal Apple Silicon + Intel) ==="
 cd "$ROOT_DIR"
-swift build -c release --arch arm64
-
-BIN_PATH="$ROOT_DIR/.build/arm64-apple-macosx/release/Strata"
+if swift build -c release --arch arm64 --arch x86_64; then
+  BIN_PATH="$ROOT_DIR/.build/apple/Products/Release/Strata"
+else
+  echo "Universal build unavailable on this SDK, building arm64..."
+  swift build -c release --arch arm64
+  BIN_PATH="$ROOT_DIR/.build/arm64-apple-macosx/release/Strata"
+fi
 if [[ ! -x "$BIN_PATH" ]]; then
   BIN_PATH="$ROOT_DIR/.build/release/Strata"
 fi
