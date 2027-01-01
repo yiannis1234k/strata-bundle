@@ -6,7 +6,7 @@ set -euo pipefail
 # Run on macOS 14+ (or GitHub Actions macos-15 arm64 runner).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${STRATA_VERSION:-1.9.0}"
+VERSION="${STRATA_VERSION:-2.0.0}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Strata.app"
 DMG_PATH="$DIST_DIR/Strata-${VERSION}-arm64.dmg"
@@ -33,6 +33,12 @@ cp "$ROOT_DIR/Resources/AppIcon.svg" "$APP_BUNDLE/Contents/Resources/AppIcon.svg
 if [[ -d "$ROOT_DIR/Resources/CatalogIcons" ]] && [[ -n "$(ls -A "$ROOT_DIR/Resources/CatalogIcons" 2>/dev/null)" ]]; then
   echo "Bundling real Marketplace app icons into Strata.app..."
   cp -R "$ROOT_DIR/Resources/CatalogIcons" "$APP_BUNDLE/Contents/Resources/CatalogIcons"
+fi
+
+# Bundle native Windows CEF helper wrapper (fixes Wine 11 + Steam CEF 126 black window)
+if [[ -d "$ROOT_DIR/Resources/Helpers" ]] && [[ -n "$(ls -A "$ROOT_DIR/Resources/Helpers" 2>/dev/null)" ]]; then
+  echo "Bundling Windows CEF helpers into Strata.app..."
+  cp -R "$ROOT_DIR/Resources/Helpers" "$APP_BUNDLE/Contents/Resources/Helpers"
 fi
 
 # Bundle DXMT + DXVK (+ Wine if present on host) directly inside Strata.app

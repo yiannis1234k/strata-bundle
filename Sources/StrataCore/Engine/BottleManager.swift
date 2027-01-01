@@ -419,11 +419,14 @@ public actor BottleManager {
         let isEpic = lowerExe.hasSuffix("epicgameslauncher.exe")
 
         if isSteam {
-            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v19")
+            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v20")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
                 try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
             }
+
+            // Install our CEF 126 steamwebhelper.exe wrapper so Steam UI paints visibly instead of a solid black window
+            installSteamWebHelperWrapper(in: bottle)
 
             let requiredSteamFlags = [
                 "-no-cef-sandbox",
@@ -444,7 +447,7 @@ public actor BottleManager {
             env["STEAM_DISABLE_GPU_COMPOSITING"] = "1"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         } else if isEpic {
-            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v19")
+            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v20")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
                 try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
@@ -558,6 +561,52 @@ public actor BottleManager {
         let status = await runtimeManager.inspectRuntime()
         if status.wineBinaryURL != nil {
             try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+        }
+        installSteamWebHelperWrapper(in: bottle)
+    }
+
+    /// Replaces Steam's `steamwebhelper.exe` with Strata's bundled CEF 126 wrapper (`steamwebhelper_wrapper.exe`),
+    /// preserving the original binary as `steamwebhelper_real.exe`. Automatically re-applies if Steam self-updates.
+    public func installSteamWebHelperWrapper(in bottle: Bottle) {
+        let fm = FileManager.default
+        let wrapperCandidates: [URL?] = [
+            Bundle.main.url(forResource: "steamwebhelper_wrapper", withExtension: "exe", subdirectory: "Helpers"),
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Helpers/steamwebhelper_wrapper.exe")
+        ]
+        guard let wrapperSource = wrapperCandidates.compactMap({ $0 }).first(where: { fm.fileExists(atPath: $0.path) }) else {
+            return
+        }
+        let wrapperSize = (try? fm.attributesOfItem(atPath: wrapperSource.path)[.size] as? NSNumber)?.int64Value ?? 0
+
+        let cefDirs = [
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/bin/cef/cef.win7x64", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/bin/cef/cef.win7", isDirectory: true)
+        ]
+
+        for dir in cefDirs {
+            let targetExe = dir.appendingPathComponent("steamwebhelper.exe")
+            let realExe = dir.appendingPathComponent("steamwebhelper_real.exe")
+            guard fm.fileExists(atPath: targetExe.path) else { continue }
+
+            let currentSize = (try? fm.attributesOfItem(atPath: targetExe.path)[.size] as? NSNumber)?.int64Value ?? 0
+            // If current steamwebhelper.exe is already our tiny wrapper, leave it in place
+            if currentSize == wrapperSize && fm.fileExists(atPath: realExe.path) {
+                continue
+            }
+
+            // Back up Valve's real steamwebhelper.exe (or updated one) to steamwebhelper_real.exe
+            if fm.fileExists(atPath: realExe.path) {
+                try? fm.removeItem(at: realExe)
+            }
+            do {
+                try fm.moveItem(at: targetExe, to: realExe)
+                try fm.copyItem(at: wrapperSource, to: targetExe)
+            } catch {
+                // Restore if anything failed mid-swap
+                if !fm.fileExists(atPath: targetExe.path), fm.fileExists(atPath: realExe.path) {
+                    try? fm.moveItem(at: realExe, to: targetExe)
+                }
+            }
         }
     }
 

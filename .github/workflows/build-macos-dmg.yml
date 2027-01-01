@@ -49,36 +49,55 @@ jobs:
       - name: Fetch real official Marketplace app icons
         run: |
           mkdir -p Resources/CatalogIcons
-          fetch_png() {
+          fetch_icon() {
             local id="$1"; shift
+            local tmp="/tmp/icon-${id}"
             for url in "$@"; do
-              if curl -fsSL -A "Strata-macOS/1.9 (https://github.com/yiannis1234k/strata-bundle)" "$url" -o "Resources/CatalogIcons/${id}.png" 2>/dev/null; then
-                if file "Resources/CatalogIcons/${id}.png" | grep -qi "PNG image"; then
-                  echo "[OK] Bundled real icon for ${id}"
-                  return 0
+              if curl -fsSL -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/537.36" "$url" -o "$tmp" 2>/dev/null; then
+                if sips -s format png "$tmp" --out "Resources/CatalogIcons/${id}.png" >/dev/null 2>&1; then
+                  if [ -s "Resources/CatalogIcons/${id}.png" ]; then
+                    echo "[OK] Bundled real icon for ${id} from ${url}"
+                    rm -f "$tmp"
+                    return 0
+                  fi
                 fi
               fi
-              rm -f "Resources/CatalogIcons/${id}.png"
+              rm -f "$tmp" "Resources/CatalogIcons/${id}.png"
             done
-            echo "[WARN] Could not fetch icon for ${id}"
+            echo "[ERROR] Could not fetch icon for ${id}"
+            return 1
           }
-          fetch_png "steam" \
-            "https://upload.wikimedia.org/wikipedia/commons/thumb/8/83/Steam_icon_logo.svg/256px-Steam_icon_logo.svg.png" \
-            "https://cdn.fastly.steamstatic.com/store/home/store_home_share.jpg"
-          fetch_png "epic-games" \
-            "https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Epic_Games_logo.svg/256px-Epic_Games_logo.svg.png"
-          fetch_png "notepad-plus-plus" \
-            "https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/Notepad%2B%2B_Logo.svg/256px-Notepad%2B%2B_Logo.svg.png"
-          fetch_png "heidisql" \
-            "https://www.heidisql.com/images/heidisql-logo-256.png"
-          fetch_png "7zip" \
-            "https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/7-Zip_Icon.svg/256px-7-Zip_Icon.svg.png"
-          fetch_png "foobar2000" \
-            "https://upload.wikimedia.org/wikipedia/commons/thumb/3/39/Foobar2000_logo.svg/256px-Foobar2000_logo.svg.png"
+
+          fetch_icon "steam" \
+            "https://www.google.com/s2/favicons?domain=store.steampowered.com&sz=256" \
+            "https://store.steampowered.com/favicon.ico"
+          fetch_icon "epic-games" \
+            "https://www.google.com/s2/favicons?domain=store.epicgames.com&sz=256" \
+            "https://www.epicgames.com/favicon.ico"
+          fetch_icon "notepad-plus-plus" \
+            "https://raw.githubusercontent.com/notepad-plus-plus/notepad-plus-plus/master/PowerEditor/src/icons/npp.ico" \
+            "https://www.google.com/s2/favicons?domain=notepad-plus-plus.org&sz=256"
+          fetch_icon "heidisql" \
+            "https://www.google.com/s2/favicons?domain=www.heidisql.com&sz=256" \
+            "https://www.heidisql.com/favicon.ico"
+          fetch_icon "7zip" \
+            "https://www.google.com/s2/favicons?domain=www.7-zip.org&sz=256" \
+            "https://www.7-zip.org/favicon.ico"
+          fetch_icon "foobar2000" \
+            "https://www.google.com/s2/favicons?domain=www.foobar2000.org&sz=256" \
+            "https://www.foobar2000.org/favicon.ico"
+
           ls -lh Resources/CatalogIcons/
 
-      - name: Install create-dmg
-        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg
+      - name: Install create-dmg & mingw-w64 and compile Steam CEF wrapper
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg mingw-w64
+          mkdir -p Resources/Helpers
+          x86_64-w64-mingw32-gcc -O2 -mwindows -municode \
+            -o Resources/Helpers/steamwebhelper_wrapper.exe \
+            Helpers/steamwebhelper_wrapper.c
+          ls -lh Resources/Helpers/steamwebhelper_wrapper.exe
+          file Resources/Helpers/steamwebhelper_wrapper.exe
 
       - name: Build native arm64 Strata.app and styled macOS DMG
         env:
