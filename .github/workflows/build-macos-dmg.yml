@@ -99,13 +99,39 @@ jobs:
           ls -lh Resources/Helpers/steamwebhelper_wrapper.exe
           file Resources/Helpers/steamwebhelper_wrapper.exe
 
+      - name: Import Apple Developer ID Certificate (when configured)
+        if: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}
+        run: |
+          CERT_PATH="$RUNNER_TEMP/strata-dev-id.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/strata-signing.keychain-db"
+          echo -n "${{ secrets.APPLE_CERT_P12_BASE64 }}" | base64 --decode -o "$CERT_PATH"
+          security create-keychain -p "strata-temp" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "strata-temp" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "${{ secrets.APPLE_CERT_PASSWORD }}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "strata-temp" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
       - name: Build native arm64 Strata.app and styled macOS DMG
         env:
           STRATA_VERSION: ${{ steps.meta.outputs.version }}
+          DEVELOPER_ID_APP: ${{ secrets.APPLE_DEVELOPER_ID }}
         run: |
           chmod +x Scripts/build-dmg.sh
           ./Scripts/build-dmg.sh
           ls -lh dist/
+
+      - name: Notarize & Staple DMG with Apple (when configured)
+        if: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
+        run: |
+          DMG="dist/${{ steps.meta.outputs.dmg }}"
+          xcrun notarytool submit "$DMG" \
+            --apple-id "${{ secrets.APPLE_ID }}" \
+            --team-id "${{ secrets.APPLE_TEAM_ID }}" \
+            --password "${{ secrets.APPLE_APP_PASSWORD }}" \
+            --wait
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
 
       - name: Publish GitHub Release with Native macOS DMG Asset
         env:
