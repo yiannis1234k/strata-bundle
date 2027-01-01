@@ -1,0 +1,84 @@
+name: Build Native macOS DMG
+
+on:
+  push:
+    tags:
+      - 'test-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. test-v1.8)'
+        required: true
+        default: 'test-v1.8'
+      title:
+        description: 'Release title (e.g. test v1.8)'
+        required: true
+        default: 'test v1.8'
+      version:
+        description: 'DMG version (e.g. 1.8.0)'
+        required: true
+        default: '1.8.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release metadata
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+            TITLE="${{ github.event.inputs.title }}"
+            VER="${{ github.event.inputs.version }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            TITLE="${TAG/test-v/test v}"
+            VER="${TAG#test-v}.0"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "dmg=Strata-${VER}-arm64.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Install create-dmg
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg
+
+      - name: Build native arm64 Strata.app and styled macOS DMG
+        env:
+          STRATA_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          chmod +x Scripts/build-dmg.sh
+          ./Scripts/build-dmg.sh
+          ls -lh dist/
+
+      - name: Publish GitHub Release with Native macOS DMG Asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          TITLE="${{ steps.meta.outputs.title }}"
+          DMG="dist/${{ steps.meta.outputs.dmg }}"
+          SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
+
+          NOTES="### Strata ${TITLE}
+
+Native Apple Silicon macOS build (\`arm64\`) — no Terminal or compiling required.
+
+1. Download **${{ steps.meta.outputs.dmg }}** from **Assets** below.
+2. Double-click the DMG — it opens instantly with the Strata installer window.
+3. Drag **Strata.app** into **Applications** and open Strata.
+
+**SHA-256:** \`${SHA}\`"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+            gh release upload "$TAG" "$DMG" --clobber
+          else
+            gh release create "$TAG" "$DMG" --title "$TITLE" --notes "$NOTES"
+          fi
