@@ -492,11 +492,33 @@ final class AppStore {
     // MARK: - App Launch, Favorites, Dock Shortcuts & RAM Reclaim
 
     func launch(_ entry: InstalledAppEntry) async {
+        // Guarantee Steam/Windows apps never launch on an outdated Wine Stable engine
+        let isSteam = entry.app.relativeExecutablePath.lowercased().hasSuffix("steam.exe")
+        if runtimeStatus?.isCoreReady != true || (isSteam && runtimeStatus?.isCrossOverEngine != true) {
+            await setupRuntimeEngine()
+        }
+
+        let desktopSize: String
+        if let frame = NSScreen.main?.visibleFrame {
+            let w = max(1280, Int((frame.width * 0.92).rounded()))
+            let h = max(760, Int((frame.height * 0.88).rounded()))
+            desktopSize = "\(w)x\(h)"
+        } else {
+            desktopSize = "1440x900"
+        }
+
         do {
-            let pid = try await bottleManager.launchApp(entry.app, in: entry.bottle, hardware: hardware)
+            let pid = try await bottleManager.launchApp(
+                entry.app,
+                in: entry.bottle,
+                hardware: hardware,
+                virtualDesktopSize: desktopSize
+            )
             runningAppIDs.insert(entry.app.id)
             runningAppPIDs[entry.app.id] = pid
-            statusBanner = "Launched \(entry.app.name)."
+            statusBanner = isSteam
+                ? "Launched Steam (\(desktopSize) Virtual Desktop)."
+                : "Launched \(entry.app.name)."
         } catch {
             errorMessage = error.localizedDescription
         }

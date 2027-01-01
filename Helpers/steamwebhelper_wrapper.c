@@ -18,7 +18,9 @@
 #include <stdlib.h>
 #include <wchar.h>
 
-#define EXTRA_FLAGS L"--disable-gpu --disable-gpu-compositing --disable-gpu-sandbox --no-sandbox --single-process"
+#define EXTRA_FLAGS_SUFFIX \
+    L"--disable-gpu --disable-gpu-compositing --single-process " \
+    L"--disable-features=IsolateOrigins,site-per-process,SpareRendererForSitePerProcess"
 #define REAL_BINARY L"steamwebhelper_real.exe"
 
 static const wchar_t *args_tail(void) {
@@ -53,11 +55,13 @@ int wmain(void) {
     wcscat(real_path, REAL_BINARY);
 
     const wchar_t *tail = args_tail();
-    size_t cap = wcslen(real_path) + wcslen(EXTRA_FLAGS) + wcslen(tail) + 16;
+    size_t cap = wcslen(real_path) + wcslen(EXTRA_FLAGS_SUFFIX) + wcslen(tail) + 16;
     wchar_t *cmdline = (wchar_t *)calloc(cap, sizeof(wchar_t));
     if (!cmdline) return 1;
 
-    _snwprintf(cmdline, cap, L"\"%ls\" %ls %ls", real_path, EXTRA_FLAGS, tail);
+    /* Append flags AFTER Steam's args so Chromium's last-flag-wins rule overrides
+       --valve-enable-site-isolation and any GPU flags Steam passes. */
+    _snwprintf(cmdline, cap, L"\"%ls\" %ls %ls", real_path, tail, EXTRA_FLAGS_SUFFIX);
 
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
