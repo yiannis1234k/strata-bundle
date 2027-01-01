@@ -6,7 +6,7 @@ set -euo pipefail
 # Run on macOS 14+ (or GitHub Actions macos-15 arm64 runner).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${STRATA_VERSION:-2.8.0}"
+VERSION="${STRATA_VERSION:-2.9.0}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Strata.app"
 DMG_PATH="$DIST_DIR/Strata-${VERSION}-arm64.dmg"

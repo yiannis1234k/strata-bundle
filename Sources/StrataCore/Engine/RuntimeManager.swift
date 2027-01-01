@@ -202,21 +202,36 @@ public actor RuntimeManager {
 
     private nonisolated static func hasBundledDylibs(in wineRoot: URL) -> Bool {
         let fm = FileManager.default
-        let libDir = wineRoot.appendingPathComponent("lib")
-        guard let items = try? fm.contentsOfDirectory(atPath: libDir.path) else { return false }
-        return items.contains { $0.hasSuffix(".dylib") }
+        for subdir in ["lib", "frameworks"] {
+            let dir = wineRoot.appendingPathComponent(subdir)
+            if let items = try? fm.contentsOfDirectory(atPath: dir.path),
+               items.contains(where: { $0.hasSuffix(".dylib") }) {
+                return true
+            }
+        }
+        return false
     }
 
     private nonisolated static func probeEnvironment(forWineRoot wineRoot: URL) -> [String: String] {
-        let libPaths = [
-            wineRoot.appendingPathComponent("lib").path,
-            wineRoot.appendingPathComponent("lib/external").path,
-            "/usr/lib"
-        ]
-        return [
+        let fm = FileManager.default
+        var libPaths: [String] = []
+        let frameworksDir = wineRoot.appendingPathComponent("frameworks")
+        if fm.fileExists(atPath: frameworksDir.path) {
+            libPaths.append(frameworksDir.path)
+            libPaths.append(frameworksDir.appendingPathComponent("GStreamer.framework/Versions/1.0/lib").path)
+        }
+        libPaths.append(wineRoot.appendingPathComponent("lib").path)
+        libPaths.append(wineRoot.appendingPathComponent("lib/external").path)
+        libPaths.append("/usr/lib")
+
+        var env: [String: String] = [
             "DYLD_FALLBACK_LIBRARY_PATH": libPaths.joined(separator: ":"),
             "WINEDEBUG": "-all"
         ]
+        if fm.fileExists(atPath: frameworksDir.path) {
+            env["DYLD_FALLBACK_FRAMEWORK_PATH"] = frameworksDir.path
+        }
+        return env
     }
 
     public nonisolated static func containsDLL(_ filename: String, in directory: URL) -> Bool {
@@ -324,12 +339,12 @@ public actor RuntimeManager {
         }
     }
 
-    /// Installs a 100% self-contained Wine 11 engine matching the user's macOS version,
+    /// Installs a 100% self-contained CrossOver 26.3-patched Wine 11 engine matching the user's macOS version,
     /// verifies `wine --version` executes cleanly, and falls back to universal Wine 11.23 if needed.
     private func installWineRuntime(onLog: (@Sendable (String) -> Void)? = nil) async throws {
         let macOSMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
 
-        // macOS 26+ (Tahoe / Golden Gate): try CrossOver-26.3-patched winecx-gptk (MSync + DXMT 0.80 + MoltenVK 1.4.2) first
+        // macOS 26+ (Tahoe / Golden Gate): CrossOver 26.3-patched winecx-gptk (MSync + DXMT 0.80 + MoltenVK 1.4.2)
         if macOSMajor >= 26 {
             onLog?("Detected macOS \(macOSMajor) — installing CrossOver 26.3-patched Wine 11.23 engine (MSync + Metal)...\n")
             do {
@@ -344,12 +359,19 @@ public actor RuntimeManager {
                 )
                 return
             } catch {
-                onLog?("Primary macOS 26+ engine failed (\(error.localizedDescription)); falling back to universal Wine 11.23...\n")
+                onLog?("Primary macOS 26+ engine failed (\(error.localizedDescription)); switching to CrossOver 26.3 macOS 14+ engine...\n")
             }
         }
 
-        // macOS 14/15 (Sonoma/Sequoia) & universal fallback: Gcenx self-contained Wine 11.23 (FreeType + GnuTLS + MoltenVK + GStreamer)
-        onLog?("Installing universal self-contained Wine 11.23 engine (macOS 14+ compatible)...\n")
+        // macOS 14/15 (Sonoma/Sequoia, including M1 8GB): CrossOver 26.3-patched Wine 11.0 + companion frameworks (has winemac.so cross-process fix + MSync!)
+        onLog?("Installing CrossOver 26.3-patched Wine 11 engine for macOS 14+ (fixes Steam/Epic black screen on M1)...\n")
+        do {
+            try await installWineCX14WithFrameworks(onLog: onLog)
+            return
+        } catch {
+            onLog?("CrossOver 26.3 macOS 14+ mirror failed (\(error.localizedDescription)); falling back to universal Wine 11.23...\n")
+        }
+
         try await downloadAndInstallWineArchive(
             url: Self.wineDevel11URL,
             format: .xzArchive,
@@ -359,6 +381,124 @@ public actor RuntimeManager {
             label: "Wine 11.23 (Universal macOS)",
             onLog: onLog
         )
+    }
+
+    private func installWineCX14WithFrameworks(onLog: (@Sendable (String) -> Void)? = nil) async throws {
+        let fm = FileManager.default
+        let wineArchive = StrataPaths.downloadsDirectory.appendingPathComponent("Strata-WineCX14-11.0.tar.gz")
+        let fwArchive = StrataPaths.downloadsDirectory.appendingPathComponent("Strata-WineCX14-Frameworks.tar.xz")
+        defer {
+            try? fm.removeItem(at: wineArchive)
+            try? fm.removeItem(at: fwArchive)
+        }
+
+        onLog?("Downloading CrossOver 26.3 Wine 11 + macOS Frameworks in parallel (6 streams)...\n")
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try await FastDownloader.shared.download(
+                    from: Self.wineCX14URL,
+                    to: wineArchive,
+                    streams: 6,
+                    expectedFormat: .gzipArchive
+                )
+            }
+            group.addTask {
+                try await FastDownloader.shared.download(
+                    from: Self.wineCX14FrameworksURL,
+                    to: fwArchive,
+                    streams: 6,
+                    expectedFormat: .xzArchive
+                )
+            }
+            try await group.waitForAll()
+        }
+
+        let stagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-cx14-extract-\(UUID().uuidString)", isDirectory: true)
+        let fwStagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-cx14-fw-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: fwStagingDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: stagingDir)
+            try? fm.removeItem(at: fwStagingDir)
+        }
+
+        onLog?("Extracting CrossOver 26.3 Wine 11 engine & frameworks...\n")
+        let wineTar = try await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
+            arguments: ["-xzf", wineArchive.path, "-C", stagingDir.path],
+            onOutput: onLog
+        )
+        guard wineTar.succeeded, let wineRoot = findWineRoot(inside: stagingDir) else {
+            throw RuntimeError.downloadFailed("CrossOver 26.3 Wine 11 extraction")
+        }
+
+        let fwTar = try await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
+            arguments: ["-xJf", fwArchive.path, "-C", fwStagingDir.path],
+            onOutput: onLog
+        )
+        guard fwTar.succeeded else {
+            throw RuntimeError.downloadFailed("CrossOver 26.3 Frameworks extraction")
+        }
+
+        // Locate Contents/Frameworks inside Template-1.0.11.app and move into <wineRoot>/frameworks
+        var foundFrameworks: URL?
+        let directFW = fwStagingDir.appendingPathComponent("Template-1.0.11.app/Contents/Frameworks")
+        if fm.fileExists(atPath: directFW.path) {
+            foundFrameworks = directFW
+        } else if let enumerator = fm.enumerator(at: fwStagingDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for case let url as URL in enumerator {
+                if url.lastPathComponent == "Frameworks" && url.deletingLastPathComponent().lastPathComponent == "Contents" {
+                    foundFrameworks = url
+                    break
+                }
+            }
+        }
+        guard let frameworksSource = foundFrameworks else {
+            throw RuntimeError.downloadFailed("CrossOver 26.3 Frameworks layout")
+        }
+
+        let frameworksDest = wineRoot.appendingPathComponent("frameworks")
+        if fm.fileExists(atPath: frameworksDest.path) {
+            try fm.removeItem(at: frameworksDest)
+        }
+        try fm.moveItem(at: frameworksSource, to: frameworksDest)
+
+        _ = try? await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/xattr"),
+            arguments: ["-dr", "com.apple.quarantine", wineRoot.path]
+        )
+
+        let probeBin = fm.isExecutableFile(atPath: wineRoot.appendingPathComponent("bin/wine").path)
+            ? wineRoot.appendingPathComponent("bin/wine")
+            : wineRoot.appendingPathComponent("bin/wine64")
+        let probe = try await runner.run(
+            executableURL: probeBin,
+            arguments: ["--version"],
+            environment: Self.probeEnvironment(forWineRoot: wineRoot)
+        )
+        guard probe.succeeded else {
+            onLog?("Engine verification failed: \(probe.stderr)\n")
+            throw RuntimeError.downloadFailed("CrossOver 26.3 Wine 11 verification")
+        }
+
+        if fm.fileExists(atPath: StrataPaths.wineCXDirectory.path) {
+            try fm.removeItem(at: StrataPaths.wineCXDirectory)
+        }
+        try fm.moveItem(at: wineRoot, to: StrataPaths.wineCXDirectory)
+
+        try? "v29-cx14".write(
+            to: StrataPaths.wineCXDirectory.appendingPathComponent(Self.engineStampFile),
+            atomically: true,
+            encoding: .utf8
+        )
+        try? "1".write(
+            to: StrataPaths.wineCXDirectory.appendingPathComponent(Self.msyncStampFile),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        onLog?("[OK] Verified CrossOver 26.3 Wine 11 (macOS 14+): \(probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines))\n")
     }
 
     private func downloadAndInstallWineArchive(

@@ -209,14 +209,32 @@ public actor BottleManager {
 
             let wineRoot = wineBinDir.deletingLastPathComponent()
             let fm = FileManager.default
-            var libPaths: [String] = [
-                wineRoot.appendingPathComponent("lib").path,
-                wineRoot.appendingPathComponent("lib/external").path
-            ]
+            var libPaths: [String] = []
 
-            let gstDir = wineRoot.appendingPathComponent("lib/gstreamer-1.0")
-            if fm.fileExists(atPath: gstDir.path) {
-                env["GST_PLUGIN_PATH"] = gstDir.path
+            let frameworksDir = wineRoot.appendingPathComponent("frameworks")
+            if fm.fileExists(atPath: frameworksDir.path) {
+                libPaths.append(frameworksDir.path)
+                let fwGstLib = frameworksDir.appendingPathComponent("GStreamer.framework/Versions/1.0/lib")
+                if fm.fileExists(atPath: fwGstLib.path) {
+                    libPaths.append(fwGstLib.path)
+                }
+                let fwGstPlugins = fwGstLib.appendingPathComponent("gstreamer-1.0")
+                if fm.fileExists(atPath: fwGstPlugins.path) {
+                    env["GST_PLUGIN_PATH"] = fwGstPlugins.path
+                }
+                env["DYLD_FALLBACK_FRAMEWORK_PATH"] = frameworksDir.path
+            } else {
+                env["DYLD_FALLBACK_FRAMEWORK_PATH"] = wineRoot.appendingPathComponent("lib").path
+            }
+
+            libPaths.append(wineRoot.appendingPathComponent("lib").path)
+            libPaths.append(wineRoot.appendingPathComponent("lib/external").path)
+
+            if env["GST_PLUGIN_PATH"] == nil {
+                let gstDir = wineRoot.appendingPathComponent("lib/gstreamer-1.0")
+                if fm.fileExists(atPath: gstDir.path) {
+                    env["GST_PLUGIN_PATH"] = gstDir.path
+                }
             }
 
             // Critical for macOS 14/15 universal Wine 11.23: Khronos libvulkan.dylib needs explicit
@@ -227,9 +245,6 @@ public actor BottleManager {
                 env["VK_DRIVER_FILES"] = mvkICD.path
                 env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
             }
-
-            let wineLibDir = wineRoot.appendingPathComponent("lib").path
-            env["DYLD_FALLBACK_FRAMEWORK_PATH"] = wineLibDir
 
             if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
                 let d3dmExt = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path
