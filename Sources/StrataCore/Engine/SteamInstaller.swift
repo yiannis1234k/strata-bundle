@@ -77,7 +77,7 @@ public actor SteamInstaller {
             ? ["-nochatui", "-nofriendsui", "-cef-disable-gpu-compositing"]
             : []
 
-        let steamApp = WindowsApp(
+        var steamApp = WindowsApp(
             name: "Steam",
             relativeExecutablePath: Self.steamRelativeExePath,
             arguments: steamLaunchArgs,
@@ -85,6 +85,9 @@ public actor SteamInstaller {
             iconSymbol: "gamecontroller.fill",
             accentHex: "#2563EB"
         )
+        if let iconURL = AppIconExtractor.extractAndCacheIcon(for: steamApp, in: updatedBottle) {
+            steamApp.cachedIconPath = iconURL.path
+        }
 
         if !updatedBottle.pinnedApps.contains(where: { $0.relativeExecutablePath.caseInsensitiveCompare(Self.steamRelativeExePath) == .orderedSame }) {
             updatedBottle.pinnedApps.insert(steamApp, at: 0)

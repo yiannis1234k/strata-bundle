@@ -1,1 +1,1 @@
-8338a4c8a53ed667ceef35a1d812e262a40c7c927c9cb9c5413630a0f07555a5  Website/downloads/Strata-1.6.0-arm64.dmg
+889e1c0280d6bfd6dd6af5d4044af5b2f56be865233c17b3ad87ff782b2c2afa  Website/downloads/Strata-1.7.0-arm64.dmg

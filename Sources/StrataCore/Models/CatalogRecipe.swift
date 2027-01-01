@@ -25,6 +25,8 @@ public struct CatalogRecipe: Codable, Identifiable, Equatable, Sendable {
     public let iconSymbol: String
     public let accentHex: String
     public let isFeatured: Bool
+    /// Official high-resolution app icon URL displayed immediately in Discover before installation.
+    public let remoteIconURL: String?
 
     public init(
         id: String,
@@ -44,7 +46,8 @@ public struct CatalogRecipe: Codable, Identifiable, Equatable, Sendable {
         dependencies: [String] = [],
         iconSymbol: String,
         accentHex: String,
-        isFeatured: Bool = false
+        isFeatured: Bool = false,
+        remoteIconURL: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -64,5 +67,6 @@ public struct CatalogRecipe: Codable, Identifiable, Equatable, Sendable {
         self.iconSymbol = iconSymbol
         self.accentHex = accentHex
         self.isFeatured = isFeatured
+        self.remoteIconURL = remoteIconURL
     }
 }

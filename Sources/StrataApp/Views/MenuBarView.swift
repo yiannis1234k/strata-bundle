@@ -32,9 +32,8 @@ struct MenuBarView: View {
                     Button {
                         Task { await store.launch(entry) }
                     } label: {
-                        HStack {
-                            Image(systemName: entry.app.iconSymbol)
-                                .foregroundStyle(Color(hex: entry.app.accentHex))
+                        HStack(spacing: 8) {
+                            InstalledAppIconView(app: entry.app, bottle: entry.bottle, size: 20, cornerRadius: 5)
                             Text(entry.app.name)
                                 .lineLimit(1)
                             Spacer()

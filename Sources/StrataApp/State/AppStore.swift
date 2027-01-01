@@ -462,13 +462,16 @@ final class AppStore {
 
             if let primaryExe = newExes.first(where: { $0.localizedCaseInsensitiveContains(appDisplayName) }) ?? newExes.first {
                 var updated = bottle
-                let newApp = WindowsApp(
+                var newApp = WindowsApp(
                     name: appDisplayName,
                     relativeExecutablePath: primaryExe,
                     category: category,
                     iconSymbol: category.iconSystemName,
                     accentHex: category == .gaming ? "#2563EB" : "#0EA5E9"
                 )
+                if let iconURL = AppIconExtractor.extractAndCacheIcon(for: newApp, in: updated) {
+                    newApp.cachedIconPath = iconURL.path
+                }
                 if !updated.pinnedApps.contains(where: { $0.relativeExecutablePath.caseInsensitiveCompare(primaryExe) == .orderedSame }) {
                     updated.pinnedApps.insert(newApp, at: 0)
                     try await bottleManager.save(updated)

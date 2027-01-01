@@ -36,6 +36,8 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
     public var lastLaunchedAt: Date?
     public var hasDockShortcut: Bool
     public var isFavorite: Bool
+    /// Local path to the real extracted `.png`/`.ico` icon cached from the Windows `.exe`.
+    public var cachedIconPath: String?
 
     public init(
         id: UUID = UUID(),
@@ -48,7 +50,8 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
         sizeOnDiskMB: Int? = nil,
         lastLaunchedAt: Date? = nil,
         hasDockShortcut: Bool = false,
-        isFavorite: Bool = false
+        isFavorite: Bool = false,
+        cachedIconPath: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -61,6 +64,7 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
         self.lastLaunchedAt = lastLaunchedAt
         self.hasDockShortcut = hasDockShortcut
         self.isFavorite = isFavorite
+        self.cachedIconPath = cachedIconPath
     }
 
     public func executableURL(in bottle: Bottle) -> URL {

@@ -242,14 +242,7 @@ private struct AppTileCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(hex: entry.app.accentHex).gradient)
-                        .frame(width: 44, height: 44)
-                    Image(systemName: entry.app.iconSymbol)
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                }
+                InstalledAppIconView(app: entry.app, bottle: entry.bottle, size: 46, cornerRadius: 12)
                 Spacer()
                 HStack(spacing: 6) {
                     Button(action: onToggleFavorite) {
@@ -319,14 +312,7 @@ private struct AppListRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(hex: entry.app.accentHex).gradient)
-                    .frame(width: 36, height: 36)
-                Image(systemName: entry.app.iconSymbol)
-                    .font(.subheadline)
-                    .foregroundStyle(.white)
-            }
+            InstalledAppIconView(app: entry.app, bottle: entry.bottle, size: 38, cornerRadius: 10)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

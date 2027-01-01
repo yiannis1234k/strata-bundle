@@ -1,7 +1,10 @@
 import Foundation
+#if canImport(AppKit)
+import AppKit
+#endif
 
 /// Generates native macOS `.app` launcher bundles in `~/Applications/Strata Apps/` so any Windows app
-/// or Steam game can be launched straight from Spotlight, Launchpad, or pinned to the Dock.
+/// or Steam game can be launched straight from Spotlight, Launchpad, or pinned to the Dock with its real icon.
 public enum AppLauncherGenerator {
     public static func createDockShortcut(for app: WindowsApp, in bottle: Bottle) throws -> URL {
         try StrataPaths.ensureBaseDirectoriesExist()
@@ -53,6 +56,15 @@ public enum AppLauncherGenerator {
         let scriptURL = macOSDirURL.appendingPathComponent("launch")
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        #if canImport(AppKit)
+        // Stamp the real extracted Windows .exe icon onto the macOS .app shortcut for Dock & Spotlight
+        let iconURL = app.cachedIconPath.map { URL(fileURLWithPath: $0) }
+            ?? AppIconExtractor.extractAndCacheIcon(for: app, in: bottle)
+        if let iconURL, let iconImage = NSImage(contentsOf: iconURL) {
+            NSWorkspace.shared.setIcon(iconImage, forFile: bundleURL.path, options: [])
+        }
+        #endif
 
         return bundleURL
     }

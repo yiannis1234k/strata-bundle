@@ -29,14 +29,7 @@ struct CatalogView: View {
                 // Featured Steam Hero Banner
                 if let steam = steamRecipe {
                     HStack(spacing: 20) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(StrataTheme.primaryGradient)
-                                .frame(width: 72, height: 72)
-                            Image(systemName: "gamecontroller.fill")
-                                .font(.system(size: 32))
-                                .foregroundStyle(.white)
-                        }
+                        CatalogAppIconView(recipe: steam, size: 72, cornerRadius: 18)
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
@@ -168,14 +161,7 @@ private struct RecipeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(hex: recipe.accentHex).gradient)
-                        .frame(width: 42, height: 42)
-                    Image(systemName: recipe.iconSymbol)
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                }
+                CatalogAppIconView(recipe: recipe, size: 42, cornerRadius: 12)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(recipe.name)

@@ -29,7 +29,8 @@ public actor CatalogService {
             dependencies: ["corefonts", "dxmt"],
             iconSymbol: "gamecontroller.fill",
             accentHex: "#2563EB",
-            isFeatured: true
+            isFeatured: true,
+            remoteIconURL: "https://upload.wikimedia.org/wikipedia/commons/thumb/8/83/Steam_icon_logo.svg/256px-Steam_icon_logo.svg.png"
         ),
         CatalogRecipe(
             id: "epic-games",
@@ -48,7 +49,8 @@ public actor CatalogService {
             dependencies: ["dxmt"],
             iconSymbol: "sparkles.tv.fill",
             accentHex: "#7C3AED",
-            isFeatured: false
+            isFeatured: false,
+            remoteIconURL: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Epic_Games_logo.svg/256px-Epic_Games_logo.svg.png"
         ),
 
         // MARK: - Work & Business
@@ -68,7 +70,8 @@ public actor CatalogService {
             postInstallExecutable: "Program Files/Notepad++/notepad++.exe",
             iconSymbol: "doc.plaintext.fill",
             accentHex: "#10B981",
-            isFeatured: true
+            isFeatured: true,
+            remoteIconURL: "https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/Notepad%2B%2B_Logo.svg/256px-Notepad%2B%2B_Logo.svg.png"
         ),
         CatalogRecipe(
             id: "company-erp-template",
@@ -105,7 +108,8 @@ public actor CatalogService {
             postInstallExecutable: "Program Files/HeidiSQL/heidisql.exe",
             iconSymbol: "cylinder.split.1x2.fill",
             accentHex: "#F59E0B",
-            isFeatured: false
+            isFeatured: false,
+            remoteIconURL: "https://www.heidisql.com/images/heidisql-logo-256.png"
         ),
 
         // MARK: - Design & Utilities
@@ -125,7 +129,8 @@ public actor CatalogService {
             postInstallExecutable: "Program Files/7-Zip/7zFM.exe",
             iconSymbol: "archivebox.fill",
             accentHex: "#64748B",
-            isFeatured: false
+            isFeatured: false,
+            remoteIconURL: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/7-Zip_Icon.svg/256px-7-Zip_Icon.svg.png"
         ),
         CatalogRecipe(
             id: "foobar2000",
@@ -143,7 +148,8 @@ public actor CatalogService {
             postInstallExecutable: "Program Files/foobar2000/foobar2000.exe",
             iconSymbol: "waveform.circle.fill",
             accentHex: "#EC4899",
-            isFeatured: false
+            isFeatured: false,
+            remoteIconURL: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/39/Foobar2000_logo.svg/256px-Foobar2000_logo.svg.png"
         ),
         CatalogRecipe(
             id: "autodesk-cad-template",
@@ -253,7 +259,7 @@ public actor CatalogService {
                 }
             }
 
-            let app = WindowsApp(
+            var app = WindowsApp(
                 name: recipe.name,
                 relativeExecutablePath: resolvedExe,
                 arguments: recipe.launchArguments,
@@ -261,6 +267,10 @@ public actor CatalogService {
                 iconSymbol: recipe.iconSymbol,
                 accentHex: recipe.accentHex
             )
+            // Instantly extract the real icon from the installed Windows .exe
+            if let extractedIcon = AppIconExtractor.extractAndCacheIcon(for: app, in: updated) {
+                app.cachedIconPath = extractedIcon.path
+            }
             if !updated.pinnedApps.contains(where: { $0.relativeExecutablePath.caseInsensitiveCompare(resolvedExe) == .orderedSame }) {
                 updated.pinnedApps.insert(app, at: 0)
             }
