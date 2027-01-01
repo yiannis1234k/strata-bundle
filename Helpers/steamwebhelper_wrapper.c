@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <wchar.h>
 
-#define EXTRA_FLAGS L"--disable-gpu --single-process"
+#define EXTRA_FLAGS L"--disable-gpu --disable-gpu-compositing --disable-gpu-sandbox --no-sandbox --single-process"
 #define REAL_BINARY L"steamwebhelper_real.exe"
 
 static const wchar_t *args_tail(void) {

@@ -428,22 +428,34 @@ public actor BottleManager {
         let isEpic = lowerExe.hasSuffix("epicgameslauncher.exe")
 
         if isSteam {
-            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v20")
+            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v23")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
+                if let server = status.wineServerURL {
+                    _ = try? await runner.run(
+                        executableURL: server,
+                        arguments: ["-k"],
+                        environment: ["WINEPREFIX": bottle.directoryURL.path]
+                    )
+                }
+                clearLauncherWebCaches(in: bottle)
                 try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
                 try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
-            // Install our CEF 126 steamwebhelper.exe wrapper so Steam UI paints visibly instead of a solid black window
+            // Install statically-linked CEF 126 steamwebhelper.exe wrapper before launch
             installSteamWebHelperWrapper(in: bottle)
 
+            // CrossOver-style Steam launch:
+            // - dxgi,d3d9,d3d10core,d3d11=b forces Steam UI onto built-in WineD3D (never broken standalone DXMT)
+            // - bcrypt=b;ncrypt=b fixes Steam TLS/login on macOS Wine 11
+            // - gameoverlayrenderer*=d prevents Steam overlay from deadlocking games
+            // - -noverifyfiles prevents Steam from overwriting our steamwebhelper.exe wrapper
             let requiredSteamFlags = [
                 "-no-cef-sandbox",
+                "-cef-single-process",
                 "-cef-disable-gpu",
                 "-cef-disable-gpu-compositing",
-                "-cef-disable-gpu-vsync",
-                "-cef-disable-sandbox",
-                "-disable-gpu-compositing"
+                "-noverifyfiles"
             ]
             for flag in requiredSteamFlags where !args.contains(flag) {
                 args.append(flag)
@@ -453,17 +465,20 @@ public actor BottleManager {
                     args.append(flag)
                 }
             }
+            env["WINEDLLOVERRIDES"] = "dxgi,d3d9,d3d10core,d3d11=b;bcrypt=b;ncrypt=b;gameoverlayrenderer,gameoverlayrenderer64=d;winemenubuilder.exe=d"
             env["STEAM_DISABLE_GPU_COMPOSITING"] = "1"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         } else if isEpic {
-            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v20")
+            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v23")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
+                clearLauncherWebCaches(in: bottle)
                 try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
                 try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
             }
             for flag in ["-opengl", "-SkipBuildPatchPrereq"] where !args.contains(flag) {
                 args.append(flag)
             }
+            env["WINEDLLOVERRIDES"] = "dxgi,d3d9,d3d10core,d3d11=b;bcrypt=b;ncrypt=b;winemenubuilder.exe=d"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         }
 
@@ -546,7 +561,16 @@ public actor BottleManager {
         hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac()
     ) async throws {
         try? await reclaimMemory(for: bottle)
+        clearLauncherWebCaches(in: bottle)
 
+        let status = await runtimeManager.inspectRuntime()
+        if status.wineBinaryURL != nil {
+            try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+        }
+        installSteamWebHelperWrapper(in: bottle)
+    }
+
+    private func clearLauncherWebCaches(in bottle: Bottle) {
         let fm = FileManager.default
         let steamRoot = bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam", isDirectory: true)
         let userLocal = bottle.driveCURL.appendingPathComponent("users/\(NSUserName())/AppData/Local", isDirectory: true)
@@ -566,12 +590,6 @@ public actor BottleManager {
         for dir in cacheDirs where fm.fileExists(atPath: dir.path) {
             try? fm.removeItem(at: dir)
         }
-
-        let status = await runtimeManager.inspectRuntime()
-        if status.wineBinaryURL != nil {
-            try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
-        }
-        installSteamWebHelperWrapper(in: bottle)
     }
 
     /// Replaces Steam's `steamwebhelper.exe` with Strata's bundled CEF 126 wrapper (`steamwebhelper_wrapper.exe`),
