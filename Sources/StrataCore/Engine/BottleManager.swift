@@ -17,13 +17,37 @@ public enum BottleError: LocalizedError, Sendable {
     }
 }
 
-/// Manages isolated Windows bottles (Wine prefixes), graphics DLL deployment, registry tuning,
-/// application launching, and M1 8GB memory reclamation.
+public struct LaunchResult: Sendable {
+    public let pid: Int32
+    public let logFileURL: URL
+    public let resolvedBottle: Bottle
+}
+
+/// Manages isolated Windows bottles (Wine prefixes), graphics DLL deployment (DXMT + app-local DXVK-macOS),
+/// registry tuning, Steam/Epic launcher fixes, game scanning, and M-Series 8GB memory reclamation.
 public actor BottleManager {
     private let runtimeManager: RuntimeManager
     private let runner: ProcessRunner
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+
+    /// Wine's 16-byte PE builtin signature located at offset 0x40 of Wine-built DLLs.
+    private static let wineBuiltinMarkerOffset = 0x40
+    private static let wineBuiltinSignature: [UInt8] = Array("Wine builtin DLL".utf8)
+
+    /// Steam flags that are dead or known to cause solid black CEF windows on macOS Wine 11.
+    private static let harmfulSteamFlags: Set<String> = [
+        "-cef-disable-gpu",
+        "-cef-disable-gpu-compositing",
+        "-cef-single-process",
+        "-cef-in-process-gpu",
+        "-cef-force-32bit",
+        "-no-browser",
+        "-noreactlogin",
+        "-nochatui",
+        "-noverifyfiles",
+        "-nobootstrapupdate"
+    ]
 
     public init(
         runtimeManager: RuntimeManager = RuntimeManager(),
@@ -76,7 +100,6 @@ public actor BottleManager {
     }
 
     public func delete(_ bottle: Bottle) async throws {
-        // Ensure no background wineserver locks files inside the bottle before removal.
         try? await reclaimMemory(for: bottle)
         let fm = FileManager.default
         if fm.fileExists(atPath: bottle.directoryURL.path) {
@@ -108,12 +131,9 @@ public actor BottleManager {
         let status = await runtimeManager.inspectRuntime()
         if let wineBinary = status.wineBinaryURL {
             onLog?("Fast-initializing Windows container \"\(bottle.name)\" (\(settings.windowsVersion.displayName))...\n")
-            // Pre-warm persistent wineserver (45s) so wineboot + regedit + installer share one warm server
-            await warmUpServer(for: bottle)
 
             var initEnv = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
-            initEnv["DISPLAY"] = ""
-            initEnv["WINEDLLOVERRIDES"] = "mscoree,mshtml=;winemenubuilder.exe=d"
+            initEnv["WINEDLLOVERRIDES"] = "mscoree,mshtml,winemenubuilder.exe=d"
 
             let initResult = try await runner.run(
                 executableURL: wineBinary,
@@ -126,10 +146,11 @@ public actor BottleManager {
                 onLog?("Note: wineboot returned status \(initResult.exitCode); continuing configuration.\n")
             }
 
+            installMacOSCertificates(in: bottle)
+            installMacOSFonts(in: bottle)
             try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status, onLog: onLog)
-            try deployGraphicsBackend(for: bottle, onLog: onLog)
+            try deployGraphicsBackend(for: bottle, runtime: status, onLog: onLog)
         } else {
-            // Still create drive_c scaffold so the bottle is valid even before runtime download completes.
             try FileManager.default.createDirectory(at: bottle.driveCURL, withIntermediateDirectories: true)
             onLog?("Created container scaffold. Set up the Strata Engine to finish initialization.\n")
         }
@@ -137,14 +158,19 @@ public actor BottleManager {
         return bottle
     }
 
-    /// Pre-warms `wineserver -p=120` in the background so subsequent app launches start in ~1 second instead of cold-booting Wine.
-    public func warmUpServer(for bottle: Bottle) async {
+    /// Pre-warms `wineserver -p=60` using the EXACT same bottle environment (matching WINEMSYNC/WINEESYNC
+    /// and DYLD_FALLBACK_LIBRARY_PATH) so subsequent launches start fast without ever triggering sync mismatches.
+    public func warmUpServer(
+        for bottle: Bottle,
+        hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac()
+    ) async {
         let status = await runtimeManager.inspectRuntime()
-        guard let server = status.wineServerURL else { return }
+        guard status.isCoreReady, let server = status.wineServerURL else { return }
+        let env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
         _ = try? await runner.launchDetached(
             executableURL: server,
-            arguments: ["-p=120"],
-            environment: ["WINEPREFIX": bottle.directoryURL.path],
+            arguments: ["-p=60"],
+            environment: env,
             workingDirectory: bottle.directoryURL
         )
     }
@@ -155,13 +181,24 @@ public actor BottleManager {
     public nonisolated func buildEnvironment(
         for bottle: Bottle,
         hardware: MacHardwareProfile,
-        runtime: RuntimeStatus? = nil
+        runtime: RuntimeStatus? = nil,
+        enableGameMetalFX: Bool = false
     ) -> [String: String] {
+        // Only enable MSync if the active Wine engine actually supports it; avoids silent exit-code-1 mismatches.
+        let effectiveSync: SyncMode
+        if bottle.settings.syncMode == .msync && runtime?.supportsMSync == false {
+            effectiveSync = .none
+        } else {
+            effectiveSync = bottle.settings.syncMode
+        }
+
         var env = hardware.recommendedWineEnvironment(
             backend: bottle.settings.graphicsBackend,
-            syncMode: bottle.settings.syncMode,
+            syncMode: effectiveSync,
             metalHUD: bottle.settings.metalHUD,
-            lowMemoryMode: bottle.settings.lowMemoryMode
+            lowMemoryMode: bottle.settings.lowMemoryMode,
+            performanceProfile: bottle.settings.performanceProfile,
+            enableGameMetalFX: enableGameMetalFX && !bottle.settings.retinaMode
         )
 
         env["WINEPREFIX"] = bottle.directoryURL.path
@@ -171,14 +208,26 @@ public actor BottleManager {
             env["PATH"] = "\(wineBinDir.path):\(currentPath)"
 
             let wineRoot = wineBinDir.deletingLastPathComponent()
+            let fm = FileManager.default
             var libPaths: [String] = [
                 wineRoot.appendingPathComponent("lib").path,
-                wineRoot.appendingPathComponent("lib/external").path,
-                "/usr/lib"
+                wineRoot.appendingPathComponent("lib/external").path
             ]
-            if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
-                libPaths.insert(StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path, at: 0)
+
+            let gstDir = wineRoot.appendingPathComponent("lib/gstreamer-1.0")
+            if fm.fileExists(atPath: gstDir.path) {
+                env["GST_PLUGIN_PATH"] = gstDir.path
             }
+
+            if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
+                let d3dmExt = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path
+                libPaths.insert(d3dmExt, at: 0)
+                let libd3dshared = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external/libd3dshared.dylib")
+                if fm.fileExists(atPath: libd3dshared.path) {
+                    env["CX_APPLEGPTK_LIBD3DSHARED_PATH"] = libd3dshared.path
+                }
+            }
+            libPaths.append("/usr/lib")
             env["DYLD_FALLBACK_LIBRARY_PATH"] = libPaths.joined(separator: ":")
         } else if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
             let extLib = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path
@@ -193,7 +242,7 @@ public actor BottleManager {
     }
 
     /// Generates and imports a Windows `.reg` file configuring Windows version, Retina mode, DPI scaling,
-    /// font smoothing (ClearType-like readability for business apps), and GPU identity.
+    /// ClearType font smoothing, NSIS Steam path, and Steam hardware-accelerated WebView (required for DXVK UI).
     public func applyRegistryConfiguration(
         for bottle: Bottle,
         hardware: MacHardwareProfile,
@@ -203,7 +252,6 @@ public actor BottleManager {
         guard let wineBinary = runtime.wineBinaryURL else { return }
 
         let dpiHex = String(format: "%08x", bottle.settings.dpiScale)
-        // Force RetinaMode off for gaming/Steam containers so Wine's Mac Driver doesn't render a black Metal/GL viewport
         let retinaValue = (bottle.preset == .gaming) ? "n" : (bottle.settings.retinaMode ? "y" : "n")
         let winVer = bottle.settings.windowsVersion
 
@@ -217,14 +265,14 @@ public actor BottleManager {
             """
         case .dxvk:
             globalDllOverrides = """
-            "d3d9"="native,builtin"
             "d3d10core"="native,builtin"
             "d3d11"="native,builtin"
-            "dxgi"="native,builtin"
+            "dxgi"="builtin"
             """
         case .d3dMetalUserSupplied:
             globalDllOverrides = """
             "d3d11"="native,builtin"
+            "d3d12"="native,builtin"
             "dxgi"="native,builtin"
             """
         case .wineD3D:
@@ -243,6 +291,9 @@ public actor BottleManager {
         "CurrentBuild"="\(winVer.registryBuildNumber)"
         "CurrentBuildNumber"="\(winVer.registryBuildNumber)"
 
+        [HKEY_LOCAL_MACHINE\\Software\\Wow6432Node\\Valve\\Steam\\NSIS]
+        "Path"="C:\\\\Program Files (x86)\\\\Steam"
+
         [HKEY_CURRENT_USER\\Software\\Wine\\Mac Driver]
         "RetinaMode"="\(retinaValue)"
         "LeftCommandIsCtrl"="N"
@@ -258,51 +309,28 @@ public actor BottleManager {
         "FontSmoothing"="2"
         "FontSmoothingType"=dword:00000002
 
+        [HKEY_CURRENT_USER\\Control Panel\\Mouse]
+        "MouseSpeed"="0"
+        "MouseThreshold1"="0"
+        "MouseThreshold2"="0"
+
         [HKEY_CURRENT_USER\\Software\\Valve\\Steam]
-        "GPUWebView"=dword:00000000
+        "GPUWebView"=dword:00000001
         "H264HWAccel"=dword:00000000
-        "DWriteEnable"=dword:00000000
+        "DWriteEnable"=dword:00000001
 
-        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steam.exe\\DllOverrides]
-        "d3d11"="builtin"
-        "dxgi"="builtin"
-        "d3d10core"="builtin"
-        "libglesv2"=-
-        "vulkan-1"=-
-
-        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides]
-        "d3d11"="builtin"
-        "dxgi"="builtin"
-        "d3d10core"="builtin"
-        "libglesv2"=-
-        "vulkan-1"=-
-
-        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper_real.exe\\DllOverrides]
-        "d3d11"="builtin"
-        "dxgi"="builtin"
-        "d3d10core"="builtin"
-        "libglesv2"=-
-        "vulkan-1"=-
-
-        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicGamesLauncher.exe\\DllOverrides]
-        "d3d11"="builtin"
-        "dxgi"="builtin"
-        "d3d10core"="builtin"
-        "vulkan-1"=-
-
-        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicWebHelper.exe\\DllOverrides]
-        "d3d11"="builtin"
-        "dxgi"="builtin"
-        "d3d10core"="builtin"
-        "libglesv2"=-
-        "vulkan-1"=-
+        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steam.exe\\DllOverrides]
+        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides]
+        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper_real.exe\\DllOverrides]
+        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicGamesLauncher.exe\\DllOverrides]
+        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicWebHelper.exe\\DllOverrides]
         """
 
         let tempRegURL = bottle.directoryURL.appendingPathComponent("strata-tuning.reg")
         try regContent.write(to: tempRegURL, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: tempRegURL) }
 
-        onLog?("Applying Windows \(winVer.displayName) & anti-black-screen registry tuning...\n")
+        onLog?("Applying Windows \(winVer.displayName) & macOS Metal/DXVK registry tuning...\n")
         let env = buildEnvironment(for: bottle, hardware: hardware, runtime: runtime)
         _ = try await runner.run(
             executableURL: wineBinary,
@@ -313,9 +341,56 @@ public actor BottleManager {
         )
     }
 
-    /// Copies DXMT or DXVK translation DLLs into the bottle's `system32` and `syswow64` directories.
+    /// Strips Wine's 16-byte `"Wine builtin DLL"` PE marker at offset `0x40` so Wine loads the DLL as native (`n,b`).
+    private nonisolated static func stripWineBuiltinMarker(_ data: inout Data) {
+        let start = wineBuiltinMarkerOffset
+        let end = start + wineBuiltinSignature.count
+        guard data.count >= end else { return }
+        let slice = Array(data[start..<end])
+        if slice == wineBuiltinSignature {
+            data.replaceSubrange(start..<end, with: [UInt8](repeating: 0, count: wineBuiltinSignature.count))
+        }
+    }
+
+    /// Copies a DLL cleanly, optionally stripping the Wine builtin PE marker, skipping writes if identical.
+    private nonisolated static func copyDLL(from src: URL, to dst: URL, stripBuiltinMarker: Bool) throws {
+        var bytes = try Data(contentsOf: src)
+        if stripBuiltinMarker {
+            stripWineBuiltinMarker(&bytes)
+        }
+        if let existing = try? Data(contentsOf: dst), existing == bytes {
+            return
+        }
+        let parent = dst.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: parent.path) {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        try bytes.write(to: dst, options: .atomic)
+    }
+
+    private nonisolated static func resolveDXVKRoot() -> URL? {
+        let fm = FileManager.default
+        let candidates = [
+            StrataPaths.dxvkDirectory,
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk")
+        ]
+        return candidates.first { RuntimeManager.containsDLL("d3d11.dll", in: $0) }
+    }
+
+    private nonisolated static func resolveDXMTRoot() -> URL? {
+        let fm = FileManager.default
+        let candidates = [
+            StrataPaths.dxmtDirectory,
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt")
+        ]
+        return candidates.first { fm.fileExists(atPath: $0.path) && RuntimeManager.containsDLL("d3d11.dll", in: $0) }
+    }
+
+    /// Copies DXMT or DXVK translation DLLs into the bottle's `system32` and `syswow64` directories,
+    /// stripping the Wine builtin marker for Direct3D DLLs and installing DXMT's `winemetal.so` bridge when needed.
     public func deployGraphicsBackend(
         for bottle: Bottle,
+        runtime: RuntimeStatus? = nil,
         onLog: (@Sendable (String) -> Void)? = nil
     ) throws {
         let fm = FileManager.default
@@ -325,15 +400,9 @@ public actor BottleManager {
         let sourceRoot: URL?
         switch bottle.settings.graphicsBackend {
         case .dxmt:
-            let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt")
-            sourceRoot = RuntimeManager.containsDLL("d3d11.dll", in: StrataPaths.dxmtDirectory)
-                ? StrataPaths.dxmtDirectory
-                : bundled
+            sourceRoot = Self.resolveDXMTRoot()
         case .dxvk:
-            let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk")
-            sourceRoot = RuntimeManager.containsDLL("d3d11.dll", in: StrataPaths.dxvkDirectory)
-                ? StrataPaths.dxvkDirectory
-                : bundled
+            sourceRoot = Self.resolveDXVKRoot()
         case .d3dMetalUserSupplied:
             sourceRoot = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/wine")
         case .wineD3D:
@@ -342,6 +411,17 @@ public actor BottleManager {
 
         guard let sourceRoot, fm.fileExists(atPath: sourceRoot.path) else {
             return
+        }
+
+        // For DXMT: ensure `winemetal.so` is present in `<wine>/lib/wine/x86_64-unix/` if not already bundled by the Wine engine
+        if bottle.settings.graphicsBackend == .dxmt,
+           let wineRoot = runtime?.wineBinaryURL?.deletingLastPathComponent().deletingLastPathComponent() {
+            let srcUnixSO = sourceRoot.appendingPathComponent("x86_64-unix/winemetal.so")
+            let dstUnixDir = wineRoot.appendingPathComponent("lib/wine/x86_64-unix", isDirectory: true)
+            let dstUnixSO = dstUnixDir.appendingPathComponent("winemetal.so")
+            if fm.fileExists(atPath: srcUnixSO.path), fm.fileExists(atPath: dstUnixDir.path), !fm.fileExists(atPath: dstUnixSO.path) {
+                try? fm.copyItem(at: srcUnixSO, to: dstUnixSO)
+            }
         }
 
         let x64Candidate = fm.fileExists(atPath: sourceRoot.appendingPathComponent("x86_64-windows").path)
@@ -362,19 +442,65 @@ public actor BottleManager {
                 .filter { $0.pathExtension.lowercased() == "dll" }
             for dll in dlls {
                 let target = dstDir.appendingPathComponent(dll.lastPathComponent)
-                if fm.fileExists(atPath: target.path) {
-                    let srcSize = (try? fm.attributesOfItem(atPath: dll.path)[.size] as? NSNumber)?.int64Value
-                    let dstSize = (try? fm.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value
-                    if let srcSize, let dstSize, srcSize == dstSize {
-                        continue
-                    }
-                    try fm.removeItem(at: target)
-                }
-                try fm.copyItem(at: dll, to: target)
+                // Keep winemetal.dll's Wine builtin marker intact; strip marker on D3D/DXGI DLLs so `n,b` loads them natively
+                let isWinemetal = dll.lastPathComponent.lowercased() == "winemetal.dll"
+                try Self.copyDLL(from: dll, to: target, stripBuiltinMarker: !isWinemetal)
             }
         }
 
         onLog?("Deployed \(bottle.settings.graphicsBackend.displayName) translation libraries.\n")
+    }
+
+    /// Deploys app-local DXVK-macOS (`d3d11.dll` + `d3d10core.dll`, builtin marker stripped) directly into a
+    /// Chromium/CEF launcher folder (Steam `bin/cef/cef.win64` or Epic `Binaries/Win64`) so the launcher UI renders
+    /// crisply on MoltenVK while `system32` remains free for DXMT games!
+    private func deployAppLocalDXVK(into directories: [URL], is32Bit: Bool = false) {
+        guard let dxvkRoot = Self.resolveDXVKRoot() else { return }
+        let fm = FileManager.default
+        let archDir: URL
+        if is32Bit {
+            archDir = fm.fileExists(atPath: dxvkRoot.appendingPathComponent("i386-windows").path)
+                ? dxvkRoot.appendingPathComponent("i386-windows")
+                : dxvkRoot.appendingPathComponent("x32")
+        } else {
+            archDir = fm.fileExists(atPath: dxvkRoot.appendingPathComponent("x86_64-windows").path)
+                ? dxvkRoot.appendingPathComponent("x86_64-windows")
+                : dxvkRoot.appendingPathComponent("x64")
+        }
+
+        for dir in directories {
+            if !fm.fileExists(atPath: dir.path) {
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            for dllName in ["d3d11.dll", "d3d10core.dll"] {
+                let src = archDir.appendingPathComponent(dllName)
+                guard fm.fileExists(atPath: src.path) else { continue }
+                let dst = dir.appendingPathComponent(dllName)
+                try? Self.copyDLL(from: src, to: dst, stripBuiltinMarker: true)
+            }
+        }
+    }
+
+    /// Restores Valve's real `steamwebhelper.exe` from any old `steamwebhelper_real.exe` wrapper backup left by v2.0–v2.5.
+    private func restoreOriginalSteamWebHelper(in steamDir: URL) {
+        let fm = FileManager.default
+        let cefRoot = steamDir.appendingPathComponent("bin/cef", isDirectory: true)
+        guard fm.fileExists(atPath: cefRoot.path),
+              let enumerator = fm.enumerator(at: cefRoot, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for case let fileURL as URL in enumerator {
+            if fileURL.lastPathComponent.caseInsensitiveCompare("steamwebhelper_real.exe") == .orderedSame {
+                let originalPath = fileURL.deletingLastPathComponent().appendingPathComponent("steamwebhelper.exe")
+                let realSize = (try? fm.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+                if realSize > 500_000 {
+                    try? fm.removeItem(at: originalPath)
+                    try? fm.moveItem(at: fileURL, to: originalPath)
+                } else {
+                    try? fm.removeItem(at: fileURL)
+                }
+            }
+        }
     }
 
     // MARK: - Launching & Memory Reclamation
@@ -410,134 +536,251 @@ public actor BottleManager {
         )
     }
 
-    /// Launches an installed Windows app (or Steam game) asynchronously and updates `lastUsedAt`.
+    /// Resolves the actual executable URL on disk, automatically recovering if Steam installed to `Program Files/Steam`
+    /// or Epic installed to `Program Files/Epic Games` vs `Program Files (x86)/Epic Games`.
+    private func resolveExecutableURL(for app: WindowsApp, in bottle: Bottle) -> (url: URL, updatedRelPath: String?)? {
+        let fm = FileManager.default
+        let direct = app.executableURL(in: bottle)
+        if fm.fileExists(atPath: direct.path) {
+            return (direct, nil)
+        }
+
+        let lower = app.relativeExecutablePath.lowercased()
+        let fallbacks: [String]
+        if lower.hasSuffix("steam.exe") {
+            fallbacks = [
+                "Program Files (x86)/Steam/steam.exe",
+                "Program Files (x86)/Steam/Steam.exe",
+                "Program Files/Steam/steam.exe",
+                "Program Files/Steam/Steam.exe"
+            ]
+        } else if lower.hasSuffix("epicgameslauncher.exe") {
+            fallbacks = [
+                "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe",
+                "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe",
+                "Program Files/Epic Games/Launcher/Portal/Binaries/Win32/EpicGamesLauncher.exe",
+                "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win32/EpicGamesLauncher.exe"
+            ]
+        } else {
+            fallbacks = []
+        }
+
+        for rel in fallbacks {
+            let candidate = bottle.driveCURL.appendingPathComponent(rel)
+            if fm.fileExists(atPath: candidate.path) {
+                return (candidate, rel)
+            }
+        }
+        return nil
+    }
+
+    /// Launches an installed Windows app (Steam, Epic, Steam game, or work app) asynchronously,
+    /// writes a full diagnostic log, and notifies `onExit` when the process terminates.
     @discardableResult
     public func launchApp(
         _ app: WindowsApp,
         in bottle: Bottle,
         hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac(),
-        virtualDesktopSize: String? = nil
-    ) async throws -> Int32 {
+        virtualDesktopSize: String? = nil,
+        onExit: (@Sendable (Int32) -> Void)? = nil
+    ) async throws -> LaunchResult {
         let status = await runtimeManager.inspectRuntime()
         guard status.isRosettaReady else { throw RuntimeError.rosettaRequired }
         guard let wineBinary = status.wineBinaryURL else { throw RuntimeError.wineMissing }
 
-        let exeURL = app.executableURL(in: bottle)
-        guard FileManager.default.fileExists(atPath: exeURL.path) else {
-            throw BottleError.executableMissing(exeURL.path)
+        guard let resolved = resolveExecutableURL(for: app, in: bottle) else {
+            throw BottleError.executableMissing(app.executableURL(in: bottle).path)
+        }
+        let exeURL = resolved.url
+        var updatedBottle = bottle
+        if let newRel = resolved.updatedRelPath,
+           let idx = updatedBottle.pinnedApps.firstIndex(where: { $0.id == app.id }) {
+            updatedBottle.pinnedApps[idx].relativeExecutablePath = newRel
         }
 
-        var args = [exeURL.path] + app.arguments
-        var env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+        let lowerExe = exeURL.lastPathComponent.lowercased()
+        let isSteam = lowerExe == "steam.exe"
+        let isEpic = lowerExe == "epicgameslauncher.exe"
+        let isGame = !isSteam && !isEpic && (app.category == .gaming || app.steamAppID != nil)
 
-        let lowerExe = app.relativeExecutablePath.lowercased()
-        let isSteam = lowerExe.hasSuffix("steam.exe")
-        let isEpic = lowerExe.hasSuffix("epicgameslauncher.exe")
+        var env = buildEnvironment(
+            for: updatedBottle,
+            hardware: hardware,
+            runtime: status,
+            enableGameMetalFX: isGame
+        )
+
+        var args: [String] = []
 
         if isSteam {
-            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v24")
+            let steamDir = exeURL.deletingLastPathComponent()
+
+            // One-time v2.6 migration: clear stale broken v1.5-v2.5 registry/caches/wrapper and switch to DXVK-macOS CEF
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v26")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
                         executableURL: server,
                         arguments: ["-k"],
-                        environment: ["WINEPREFIX": bottle.directoryURL.path]
+                        environment: env
                     )
                 }
-                clearLauncherWebCaches(in: bottle)
-                installMacOSCertificates(in: bottle)
-                ensureSteamDownloadConfig(in: exeURL.deletingLastPathComponent())
-                try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
-                try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
+                restoreOriginalSteamWebHelper(in: steamDir)
+                clearLauncherWebCaches(in: updatedBottle)
+                installMacOSCertificates(in: updatedBottle)
+                installMacOSFonts(in: updatedBottle)
+                try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
+                try? deployGraphicsBackend(for: updatedBottle, runtime: status)
+                try? "v26".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
-            // Install statically-linked CEF 126 steamwebhelper.exe wrapper before launch
-            installSteamWebHelperWrapper(in: bottle, steamDirectory: exeURL.deletingLastPathComponent())
+            // Always ensure fast HTTP/1.1 download config + original webhelper + app-local DXVK-macOS before launch
+            restoreOriginalSteamWebHelper(in: steamDir)
+            ensureSteamDownloadConfig(in: steamDir)
+            deployAppLocalDXVK(into: [
+                steamDir.appendingPathComponent("bin/cef/cef.win64", isDirectory: true),
+                steamDir.appendingPathComponent("bin/cef/cef.win7x64", isDirectory: true),
+                steamDir
+            ])
 
-            // Proven macOS Apple Silicon Wine Steam launch:
-            // - Virtual desktop (explorer.exe /desktop=...) gives CEF 126 a real GDI surface instead of a black rootless NSView
-            // - Appended wrapper flags (--disable-gpu --disable-gpu-compositing --single-process --disable-features=...) override Steam's own flags
-            // - -noverifyfiles prevents Steam from overwriting our steamwebhelper.exe wrapper
-            // - bcrypt=b;ncrypt=b fixes Steam TLS/login; gameoverlayrenderer*=d avoids overlay deadlocks
-            let desktopSize = virtualDesktopSize ?? "1440x900"
-            let driveCPath = bottle.driveCURL.standardizedFileURL.path
-            let exeStdPath = exeURL.standardizedFileURL.path
-            let winSteamPath: String
-            if exeStdPath.hasPrefix(driveCPath) {
-                let rel = String(exeStdPath.dropFirst(driveCPath.count)).replacingOccurrences(of: "/", with: "\\")
-                winSteamPath = "C:\(rel)"
+            // Filter out legacy harmful flags that caused black screens on Wine 11
+            var cleanFlags = app.arguments.filter { !Self.harmfulSteamFlags.contains($0.lowercased()) }
+            if updatedBottle.settings.steamLeanMode && !cleanFlags.contains("-nofriendsui") {
+                cleanFlags.append("-nofriendsui")
+            }
+
+            if updatedBottle.settings.useVirtualDesktop {
+                let desktop = virtualDesktopSize ?? "1440x900"
+                args = ["explorer.exe", "/desktop=Strata-Steam,\(desktop)", windowsPath(for: exeURL, in: updatedBottle)] + cleanFlags
             } else {
-                winSteamPath = exeURL.path
+                args = [exeURL.path] + cleanFlags
             }
 
-            var steamArgs: [String] = [
-                "explorer.exe",
-                "/desktop=Strata-Steam,\(desktopSize)",
-                winSteamPath,
-                "-no-cef-sandbox",
-                "-cef-single-process",
-                "-noverifyfiles"
-            ]
-            for extra in app.arguments where !steamArgs.contains(extra) {
-                steamArgs.append(extra)
-            }
-            if bottle.settings.steamLeanMode {
-                for flag in ["-nochatui", "-nofriendsui"] where !steamArgs.contains(flag) {
-                    steamArgs.append(flag)
-                }
-            }
-            args = steamArgs
-
-            env["WINEDLLOVERRIDES"] = "dxgi,d3d9,d3d10core,d3d11=b;bcrypt=b;ncrypt=b;gameoverlayrenderer,gameoverlayrenderer64=d;winemenubuilder.exe=d"
-            env["STEAM_DISABLE_GPU_COMPOSITING"] = "1"
+            // Proven macOS Steam UI overrides:
+            // - d3d10core,d3d11=n,b loads app-local DXVK-macOS from bin/cef/cef.win64 (fixes black screen!)
+            // - d3d12,d3d9,dxgi=b keeps Wine's built-in DXGI so DXMT in system32 never collides with Steam's DXVK
+            env["WINEDLLOVERRIDES"] = "d3d12,d3d9,dxgi=b;winemenubuilder.exe=d;d3d10core,d3d11=n,b"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
+            env["DXVK_ASYNC"] = "1"
+            env["DXVK_STATE_CACHE"] = "1"
+            env["DXVK_STATE_CACHE_PATH"] = StrataPaths.shaderCacheDirectory.path
+            env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else if isEpic {
-            let regMarker = bottle.directoryURL.appendingPathComponent(".strata-reg-v24")
+            let epicBinDir = exeURL.deletingLastPathComponent()
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v26")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
-                clearLauncherWebCaches(in: bottle)
-                installMacOSCertificates(in: bottle)
-                try? await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
-                try? "ok".write(to: regMarker, atomically: true, encoding: .utf8)
+                if let server = status.wineServerURL {
+                    _ = try? await runner.run(
+                        executableURL: server,
+                        arguments: ["-k"],
+                        environment: env
+                    )
+                }
+                clearLauncherWebCaches(in: updatedBottle)
+                installMacOSCertificates(in: updatedBottle)
+                installMacOSFonts(in: updatedBottle)
+                try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
+                try? deployGraphicsBackend(for: updatedBottle, runtime: status)
+                try? "v26".write(to: regMarker, atomically: true, encoding: .utf8)
             }
-            for flag in ["-opengl", "-SkipBuildPatchPrereq"] where !args.contains(flag) {
-                args.append(flag)
+
+            // Deploy app-local DXVK-macOS right next to EpicGamesLauncher.exe & EpicWebHelper.exe (fixes Epic black window!)
+            let isWin32 = epicBinDir.lastPathComponent.lowercased() == "win32"
+            deployAppLocalDXVK(into: [epicBinDir], is32Bit: isWin32)
+
+            var epicFlags = app.arguments.filter { $0.lowercased() != "-opengl" }
+            if !epicFlags.contains(where: { $0.caseInsensitiveCompare("-SkipBuildPatchPrereq") == .orderedSame }) {
+                epicFlags.append("-SkipBuildPatchPrereq")
             }
-            env["WINEDLLOVERRIDES"] = "dxgi,d3d9,d3d10core,d3d11=b;bcrypt=b;ncrypt=b;winemenubuilder.exe=d"
+            if updatedBottle.settings.useVirtualDesktop {
+                let desktop = virtualDesktopSize ?? "1440x900"
+                args = ["explorer.exe", "/desktop=Strata-Epic,\(desktop)", windowsPath(for: exeURL, in: updatedBottle)] + epicFlags
+            } else {
+                args = [exeURL.path] + epicFlags
+            }
+
+            env["WINEDLLOVERRIDES"] = "d3d12,d3d9,dxgi=b;winemenubuilder.exe=d;d3d10core,d3d11=n,b"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
+            env["DXVK_ASYNC"] = "1"
+            env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
+        } else {
+            // Regular Windows app or direct-launched Steam game
+            try? deployGraphicsBackend(for: updatedBottle, runtime: status)
+            args = [exeURL.path] + app.arguments
+
+            if let appID = app.steamAppID {
+                env["SteamAppId"] = "\(appID)"
+                env["SteamGameId"] = "\(appID)"
+            }
+
+            switch updatedBottle.settings.graphicsBackend {
+            case .dxmt:
+                env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;d3d12,d3d9=b;winemenubuilder.exe=d"
+            case .dxvk:
+                env["WINEDLLOVERRIDES"] = "d3d11,d3d10core=n,b;d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+            case .d3dMetalUserSupplied:
+                env["WINEDLLOVERRIDES"] = "d3d11,d3d12,dxgi=n,b;d3d9,d3d10core=b;winemenubuilder.exe=d"
+            case .wineD3D:
+                env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+            }
         }
 
-        // Launch wineBinary directly (it is an x86_64 Mach-O binary so Rosetta 2 translates it automatically).
-        // Never wrap with /usr/bin/arch, because SIP strips DYLD_FALLBACK_LIBRARY_PATH from /usr/bin/* binaries.
+        let safeLogName = app.name
+            .lowercased()
+            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let logFileURL = StrataPaths.logsDirectory.appendingPathComponent("\(safeLogName.isEmpty ? "app" : safeLogName)-last.log")
+
+        // Launch wineBinary directly (pure x86_64 Mach-O; Rosetta 2 translates automatically while preserving DYLD_FALLBACK_LIBRARY_PATH)
         let pid = try await runner.launchDetached(
             executableURL: wineBinary,
             arguments: args,
             environment: env,
-            workingDirectory: exeURL.deletingLastPathComponent()
+            workingDirectory: exeURL.deletingLastPathComponent(),
+            logFileURL: logFileURL,
+            onExit: onExit
         )
 
-        var updated = bottle
-        updated.lastUsedAt = Date()
-        if let idx = updated.pinnedApps.firstIndex(where: { $0.id == app.id }) {
-            updated.pinnedApps[idx].lastLaunchedAt = Date()
+        updatedBottle.lastUsedAt = Date()
+        if let idx = updatedBottle.pinnedApps.firstIndex(where: { $0.id == app.id }) {
+            updatedBottle.pinnedApps[idx].lastLaunchedAt = Date()
+            if isSteam {
+                // Persist cleaned flags so legacy -cef-disable-gpu args never linger
+                updatedBottle.pinnedApps[idx].arguments = updatedBottle.pinnedApps[idx].arguments.filter {
+                    !Self.harmfulSteamFlags.contains($0.lowercased())
+                }
+            }
         }
-        try save(updated)
+        try save(updatedBottle)
 
-        return pid
+        return LaunchResult(pid: pid, logFileURL: logFileURL, resolvedBottle: updatedBottle)
     }
 
-    /// Cleanly quits a running Windows app (graceful shutdown for Steam, then terminates the bottle's Wine process).
+    private func windowsPath(for fileURL: URL, in bottle: Bottle) -> String {
+        let driveCPath = bottle.driveCURL.standardizedFileURL.path
+        let filePath = fileURL.standardizedFileURL.path
+        if filePath.hasPrefix(driveCPath) {
+            let rel = String(filePath.dropFirst(driveCPath.count)).replacingOccurrences(of: "/", with: "\\")
+            return "C:\(rel)"
+        }
+        return fileURL.path
+    }
+
+    /// Cleanly quits a running Windows app (graceful shutdown for Steam, then terminates the bottle's Wine processes).
     public func quitApp(_ app: WindowsApp, in bottle: Bottle, pid: Int32? = nil) async {
         let lowerExe = app.relativeExecutablePath.lowercased()
         let status = await runtimeManager.inspectRuntime()
+        let env = buildEnvironment(for: bottle, hardware: HardwareProfiler.detectCurrentMac(), runtime: status)
 
         if lowerExe.hasSuffix("steam.exe"), let wineBinary = status.wineBinaryURL {
-            let exeURL = app.executableURL(in: bottle)
-            _ = try? await runner.run(
-                executableURL: wineBinary,
-                arguments: [exeURL.path, "-shutdown"],
-                environment: ["WINEPREFIX": bottle.directoryURL.path, "WINEDEBUG": "-all"]
-            )
-            try? await Task.sleep(for: .milliseconds(900))
+            if let resolved = resolveExecutableURL(for: app, in: bottle) {
+                _ = try? await runner.run(
+                    executableURL: wineBinary,
+                    arguments: [resolved.url.path, "-shutdown"],
+                    environment: env
+                )
+                try? await Task.sleep(for: .milliseconds(900))
+            }
         }
 
         if let pid, pid > 0 {
@@ -551,7 +794,7 @@ public actor BottleManager {
             _ = try? await runner.run(
                 executableURL: server,
                 arguments: ["-k"],
-                environment: ["WINEPREFIX": bottle.directoryURL.path]
+                environment: env
             )
         }
     }
@@ -561,14 +804,18 @@ public actor BottleManager {
     public func reclaimMemory(for bottle: Bottle) async throws {
         let status = await runtimeManager.inspectRuntime()
         guard let server = status.wineServerURL else { return }
+        let env = buildEnvironment(for: bottle, hardware: HardwareProfiler.detectCurrentMac(), runtime: status)
 
-        // If Steam is installed in this bottle, ask it to exit cleanly first so loginusers.vdf / config.vdf flush to disk
-        let steamExe = bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/steam.exe")
-        if let wineBinary = status.wineBinaryURL, FileManager.default.fileExists(atPath: steamExe.path) {
+        let steamCandidates = [
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/steam.exe"),
+            bottle.driveCURL.appendingPathComponent("Program Files/Steam/steam.exe")
+        ]
+        if let wineBinary = status.wineBinaryURL,
+           let steamExe = steamCandidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
             _ = try? await runner.run(
                 executableURL: wineBinary,
                 arguments: [steamExe.path, "-shutdown"],
-                environment: ["WINEPREFIX": bottle.directoryURL.path, "WINEDEBUG": "-all"]
+                environment: env
             )
             try? await Task.sleep(for: .seconds(2))
         }
@@ -576,35 +823,184 @@ public actor BottleManager {
         _ = try await runner.run(
             executableURL: server,
             arguments: ["-k"],
-            environment: ["WINEPREFIX": bottle.directoryURL.path]
+            environment: env
         )
     }
 
-    /// 1-click repair for black windows or stuck Steam UI: clears Chromium/Steam GPU caches
-    /// and re-applies macOS Mac Driver + Steam software WebView registry settings.
+    /// 1-click repair for black windows, stuck UI, or stalled Steam downloads:
+    /// restores original steamwebhelper.exe, clears GPU/HTTP caches, deploys app-local DXVK-macOS,
+    /// refreshes `steam_dev.cfg` + macOS certs/fonts, and re-applies registry settings.
     public func repairDisplayAndSteamCache(
         for bottle: Bottle,
         hardware: MacHardwareProfile = HardwareProfiler.detectCurrentMac()
     ) async throws {
         try? await reclaimMemory(for: bottle)
         clearLauncherWebCaches(in: bottle)
+        installMacOSCertificates(in: bottle)
+        installMacOSFonts(in: bottle)
+
+        let steamDirs = [
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files/Steam", isDirectory: true)
+        ].filter { FileManager.default.fileExists(atPath: $0.path) }
+
+        for steamDir in steamDirs {
+            restoreOriginalSteamWebHelper(in: steamDir)
+            ensureSteamDownloadConfig(in: steamDir, forceRewrite: true)
+            deployAppLocalDXVK(into: [
+                steamDir.appendingPathComponent("bin/cef/cef.win64", isDirectory: true),
+                steamDir.appendingPathComponent("bin/cef/cef.win7x64", isDirectory: true),
+                steamDir
+            ])
+        }
+
+        let epicDirs = [
+            bottle.driveCURL.appendingPathComponent("Program Files/Epic Games/Launcher/Portal/Binaries/Win64", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64", isDirectory: true)
+        ].filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !epicDirs.isEmpty {
+            deployAppLocalDXVK(into: epicDirs)
+        }
 
         let status = await runtimeManager.inspectRuntime()
         if status.wineBinaryURL != nil {
             try await applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
+            try deployGraphicsBackend(for: bottle, runtime: status)
         }
-        installSteamWebHelperWrapper(in: bottle)
     }
+
+    // MARK: - Steam Game Auto-Discovery (Direct DXMT Launch)
+
+    /// Scans `steamapps/appmanifest_*.acf` inside a bottle and returns newly discovered installed Steam games
+    /// with their real `.exe` icons extracted so users can launch games in 1 click directly with DXMT Metal.
+    public func syncInstalledSteamGames(in bottle: Bottle) throws -> (bottle: Bottle, addedCount: Int) {
+        let fm = FileManager.default
+        let steamAppsCandidates = [
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/steamapps", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files/Steam/steamapps", isDirectory: true)
+        ]
+        guard let steamAppsDir = steamAppsCandidates.first(where: { fm.fileExists(atPath: $0.path) }) else {
+            return (bottle, 0)
+        }
+
+        let items = (try? fm.contentsOfDirectory(at: steamAppsDir, includingPropertiesForKeys: nil)) ?? []
+        let manifests = items.filter {
+            let name = $0.lastPathComponent.lowercased()
+            return name.hasPrefix("appmanifest_") && name.hasSuffix(".acf")
+        }
+
+        var updated = bottle
+        var added = 0
+        let driveCPath = bottle.driveCURL.standardizedFileURL.path + "/"
+
+        for acfURL in manifests {
+            guard let text = try? String(contentsOf: acfURL, encoding: .utf8) else { continue }
+            guard let appIDStr = parseACFValue(key: "appid", in: text),
+                  let appID = Int(appIDStr),
+                  let name = parseACFValue(key: "name", in: text),
+                  let installDir = parseACFValue(key: "installdir", in: text),
+                  !name.isEmpty, !installDir.isEmpty else {
+                continue
+            }
+
+            // Skip Steamworks Common Redistributables (228980) and Proton/runtime tools
+            if appID == 228980 || name.lowercased().contains("redistributable") || name.lowercased().contains("steam linux runtime") {
+                continue
+            }
+
+            // Already pinned?
+            if updated.pinnedApps.contains(where: { $0.steamAppID == appID }) {
+                continue
+            }
+
+            let gameFolder = steamAppsDir.appendingPathComponent("common/\(installDir)", isDirectory: true)
+            guard fm.fileExists(atPath: gameFolder.path),
+                  let mainExe = findPrimaryGameExecutable(in: gameFolder) else {
+                continue
+            }
+
+            let stdPath = mainExe.standardizedFileURL.path
+            guard stdPath.hasPrefix(driveCPath) else { continue }
+            let relPath = String(stdPath.dropFirst(driveCPath.count))
+
+            if updated.pinnedApps.contains(where: { $0.relativeExecutablePath.caseInsensitiveCompare(relPath) == .orderedSame }) {
+                continue
+            }
+
+            var gameApp = WindowsApp(
+                name: name,
+                relativeExecutablePath: relPath,
+                category: .gaming,
+                iconSymbol: "gamecontroller.fill",
+                accentHex: "#2563EB",
+                steamAppID: appID
+            )
+            if let iconURL = AppIconExtractor.extractAndCacheIcon(for: gameApp, in: updated) {
+                gameApp.cachedIconPath = iconURL.path
+            }
+            updated.pinnedApps.append(gameApp)
+            added += 1
+        }
+
+        if added > 0 {
+            try save(updated)
+        }
+        return (updated, added)
+    }
+
+    private func parseACFValue(key: String, in content: String) -> String? {
+        let pattern = "\"\(key)\"\\s+\"([^\"]+)\""
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let range = NSRange(content.startIndex..<content.endIndex, in: content)
+        guard let match = regex.firstMatch(in: content, options: [], range: range),
+              let valueRange = Range(match.range(at: 1), in: content) else {
+            return nil
+        }
+        return String(content[valueRange])
+    }
+
+    /// Finds the largest non-utility Windows `.exe` at the shallowest directory depth inside a Steam game folder.
+    private func findPrimaryGameExecutable(in gameFolder: URL) -> URL? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: gameFolder,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        let skipTokens = ["unins", "setup", "redist", "vcredist", "dxsetup", "crash", "report", "updater", "helper", "unitycrashhandler", "easyanticheat", "battleye"]
+        let baseDepth = gameFolder.standardizedFileURL.pathComponents.count
+        var candidates: [(url: URL, depth: Int, size: Int64)] = []
+
+        for case let fileURL as URL in enumerator {
+            let depth = fileURL.standardizedFileURL.pathComponents.count - baseDepth
+            if depth > 4 { continue }
+            guard fileURL.pathExtension.lowercased() == "exe" else { continue }
+            let lowerName = fileURL.lastPathComponent.lowercased()
+            if skipTokens.contains(where: { lowerName.contains($0) }) { continue }
+            let size = (try? fm.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+            candidates.append((fileURL, depth, size))
+        }
+
+        // Prefer shallowest executables, breaking ties by largest binary size
+        return candidates.sorted { lhs, rhs in
+            if lhs.depth != rhs.depth { return lhs.depth < rhs.depth }
+            return lhs.size > rhs.size
+        }.first?.url
+    }
+
+    // MARK: - Caches, Certificates, Fonts & Steam Download Optimization
 
     private func clearLauncherWebCaches(in bottle: Bottle) {
         let fm = FileManager.default
-        let steamRoot = bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam", isDirectory: true)
+        let steamRoots = [
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files/Steam", isDirectory: true)
+        ]
         let userLocal = bottle.driveCURL.appendingPathComponent("users/\(NSUserName())/AppData/Local", isDirectory: true)
         let crossoverLocal = bottle.driveCURL.appendingPathComponent("users/crossover/AppData/Local", isDirectory: true)
-        let cacheDirs = [
-            steamRoot.appendingPathComponent("appcache/httpcache"),
-            steamRoot.appendingPathComponent("config/htmlcache"),
-            steamRoot.appendingPathComponent("cefdata"),
+
+        var cacheDirs: [URL] = [
             crossoverLocal.appendingPathComponent("Steam/htmlcache"),
             userLocal.appendingPathComponent("Steam/htmlcache"),
             userLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache"),
@@ -613,12 +1009,18 @@ public actor BottleManager {
             crossoverLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache"),
             crossoverLocal.appendingPathComponent("EpicGamesLauncher/Saved/webcache_4430")
         ]
+        for root in steamRoots {
+            cacheDirs.append(root.appendingPathComponent("appcache/httpcache"))
+            cacheDirs.append(root.appendingPathComponent("config/htmlcache"))
+            cacheDirs.append(root.appendingPathComponent("cefdata"))
+        }
+
         for dir in cacheDirs where fm.fileExists(atPath: dir.path) {
             try? fm.removeItem(at: dir)
         }
     }
 
-    /// Copies macOS system TLS root certificates into the Wine prefix so Steam Store/Checkout/Login HTTPS succeeds cleanly.
+    /// Copies macOS system TLS root certificates into the Wine prefix so Steam Store/Downloads/Login HTTPS succeeds cleanly.
     private func installMacOSCertificates(in bottle: Bottle) {
         let fm = FileManager.default
         let src = URL(fileURLWithPath: "/etc/ssl/cert.pem")
@@ -630,88 +1032,43 @@ public actor BottleManager {
         try? fm.copyItem(at: src, to: dst)
     }
 
-    /// Prevents Steam downloads from stalling at 0 bytes under Wine by disabling flaky HTTP2 download paths.
-    private func ensureSteamDownloadConfig(in steamDir: URL) {
+    /// Copies core macOS fonts into `drive_c/windows/Fonts` so Steam, Epic, and Windows apps render crisp text immediately.
+    private func installMacOSFonts(in bottle: Bottle) {
         let fm = FileManager.default
-        let cfgURL = steamDir.appendingPathComponent("steam_dev.cfg")
-        guard fm.fileExists(atPath: steamDir.path), !fm.fileExists(atPath: cfgURL.path) else { return }
-        let content = """
-        @nClientDownloadEnableHTTP2PlatformLinux 0
-        @fDownloadRateImprovementToAddAnotherConnection 1.0
-        """
-        try? content.write(to: cfgURL, atomically: true, encoding: .utf8)
+        let fontsDir = bottle.driveCURL.appendingPathComponent("windows/Fonts", isDirectory: true)
+        if !fm.fileExists(atPath: fontsDir.path) {
+            try? fm.createDirectory(at: fontsDir, withIntermediateDirectories: true)
+        }
+        let macFonts = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Tahoma.ttf",
+            "/System/Library/Fonts/Supplemental/Verdana.ttf",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc"
+        ]
+        for path in macFonts {
+            let src = URL(fileURLWithPath: path)
+            let dst = fontsDir.appendingPathComponent(src.lastPathComponent)
+            if fm.isReadableFile(atPath: src.path), !fm.fileExists(atPath: dst.path) {
+                try? fm.copyItem(at: src, to: dst)
+            }
+        }
     }
 
-    /// Replaces Steam's `steamwebhelper.exe` with Strata's bundled CEF 126 wrapper (`steamwebhelper_wrapper.exe`),
-    /// preserving the original binary as `steamwebhelper_real.exe`. Automatically re-applies if Steam self-updates.
-    public func installSteamWebHelperWrapper(in bottle: Bottle, steamDirectory: URL? = nil) {
+    /// Prevents Steam game downloads from stalling at 0 bytes/s under Wine by disabling flaky HTTP/2 download streams
+    /// and allowing Steam to open multiple fast CDN connections cleanly.
+    private func ensureSteamDownloadConfig(in steamDir: URL, forceRewrite: Bool = false) {
         let fm = FileManager.default
-        let wrapperCandidates: [URL?] = [
-            Bundle.main.url(forResource: "steamwebhelper_wrapper", withExtension: "exe", subdirectory: "Helpers"),
-            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Helpers/steamwebhelper_wrapper.exe")
-        ]
-        guard let wrapperSource = wrapperCandidates.compactMap({ $0 }).first(where: { fm.fileExists(atPath: $0.path) }) else {
-            return
-        }
-        let wrapperSize = (try? fm.attributesOfItem(atPath: wrapperSource.path)[.size] as? NSNumber)?.int64Value ?? 0
-
-        var cefRoots: [URL] = [
-            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Steam/bin/cef", isDirectory: true)
-        ]
-        if let steamDirectory {
-            let customCef = steamDirectory.appendingPathComponent("bin/cef", isDirectory: true)
-            if !cefRoots.contains(where: { $0.standardizedFileURL.path == customCef.standardizedFileURL.path }) {
-                cefRoots.append(customCef)
-            }
-        }
-
-        var targetExes: [URL] = []
-        for cefRoot in cefRoots where fm.fileExists(atPath: cefRoot.path) {
-            if let enumerator = fm.enumerator(at: cefRoot, includingPropertiesForKeys: nil) {
-                for case let fileURL as URL in enumerator {
-                    if fileURL.lastPathComponent.caseInsensitiveCompare("steamwebhelper.exe") == .orderedSame {
-                        targetExes.append(fileURL)
-                    }
-                }
-            }
-        }
-
-        for targetExe in targetExes {
-            let realExe = targetExe.deletingLastPathComponent().appendingPathComponent("steamwebhelper_real.exe")
-            guard fm.fileExists(atPath: targetExe.path) else { continue }
-
-            let currentSize = (try? fm.attributesOfItem(atPath: targetExe.path)[.size] as? NSNumber)?.int64Value ?? 0
-            let realSize = (try? fm.attributesOfItem(atPath: realExe.path)[.size] as? NSNumber)?.int64Value ?? 0
-
-            // Already running the exact current wrapper and real binary is backed up
-            if currentSize == wrapperSize && realSize > 500_000 {
-                continue
-            }
-
-            do {
-                if currentSize > 500_000 {
-                    // Valve installed or updated the real steamwebhelper.exe — back it up cleanly
-                    if fm.fileExists(atPath: realExe.path) {
-                        try? fm.removeItem(at: realExe)
-                    }
-                    try fm.moveItem(at: targetExe, to: realExe)
-                } else if realSize > 500_000 {
-                    // Upgrading from an older Strata wrapper — keep realExe intact and replace targetExe
-                    try fm.removeItem(at: targetExe)
-                } else {
-                    // Safety fallback: move targetExe aside if realExe isn't present
-                    if fm.fileExists(atPath: realExe.path) {
-                        try? fm.removeItem(at: realExe)
-                    }
-                    try fm.moveItem(at: targetExe, to: realExe)
-                }
-                try fm.copyItem(at: wrapperSource, to: targetExe)
-            } catch {
-                if !fm.fileExists(atPath: targetExe.path), fm.fileExists(atPath: realExe.path) {
-                    try? fm.moveItem(at: realExe, to: targetExe)
-                }
-            }
-        }
+        let cfgURL = steamDir.appendingPathComponent("steam_dev.cfg")
+        guard fm.fileExists(atPath: steamDir.path) else { return }
+        if !forceRewrite && fm.fileExists(atPath: cfgURL.path) { return }
+        let content = """
+        @nClientDownloadEnableHTTP2PlatformLinux 0
+        @nClientDownloadEnableHTTP2PlatformWindows 0
+        @fDownloadRateImprovementToAddAnotherConnection 1.0
+        @cMaxContentServersToRequest 12
+        """
+        try? content.write(to: cfgURL, atomically: true, encoding: .utf8)
     }
 
     /// Reclaims memory across every Strata bottle at once.

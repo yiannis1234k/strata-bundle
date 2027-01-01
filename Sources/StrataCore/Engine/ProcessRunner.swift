@@ -113,12 +113,13 @@ public actor ProcessRunner {
     }
 
     /// Launches a detached Windows GUI process (e.g., Steam or an installed game/work app)
-    /// without blocking the caller, returning the launched PID.
+    /// without blocking the caller, returning the launched PID. Optionally captures stdout/stderr to `logFileURL`.
     public func launchDetached(
         executableURL: URL,
         arguments: [String] = [],
         environment: [String: String] = [:],
         workingDirectory: URL? = nil,
+        logFileURL: URL? = nil,
         onExit: (@Sendable (Int32) -> Void)? = nil
     ) throws -> Int32 {
         guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
@@ -136,10 +137,37 @@ public actor ProcessRunner {
         process.environment = mergedEnv
         process.currentDirectoryURL = workingDirectory
 
-        if let onExit {
-            process.terminationHandler = { proc in
-                onExit(proc.terminationStatus)
+        var logHandle: FileHandle?
+        if let logFileURL {
+            let fm = FileManager.default
+            let dir = logFileURL.deletingLastPathComponent()
+            if !fm.fileExists(atPath: dir.path) {
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
             }
+            let header = """
+            === Strata Launch Log (\(ISO8601DateFormatter().string(from: Date()))) ===
+            Executable: \(executableURL.path)
+            Arguments: \(arguments.joined(separator: " "))
+            WINEPREFIX: \(environment["WINEPREFIX"] ?? "")
+            WINEDLLOVERRIDES: \(environment["WINEDLLOVERRIDES"] ?? "")
+            WINEMSYNC: \(environment["WINEMSYNC"] ?? "0")
+            DYLD_FALLBACK_LIBRARY_PATH: \(environment["DYLD_FALLBACK_LIBRARY_PATH"] ?? "")
+            ------------------------------------------------------------
+
+            """
+            try? header.write(to: logFileURL, atomically: true, encoding: .utf8)
+            if let handle = try? FileHandle(forWritingTo: logFileURL) {
+                handle.seekToEndOfFile()
+                process.standardOutput = handle
+                process.standardError = handle
+                logHandle = handle
+            }
+        }
+
+        let capturedHandle = logHandle
+        process.terminationHandler = { proc in
+            try? capturedHandle?.close()
+            onExit?(proc.terminationStatus)
         }
 
         try process.run()

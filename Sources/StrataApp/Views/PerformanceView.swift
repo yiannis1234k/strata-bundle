@@ -90,6 +90,11 @@ struct PerformanceView: View {
                             .controlSize(.small)
                             .disabled(store.activeTask != nil)
                         }
+                        Button("Open Launch Logs") {
+                            store.openLaunchLogs()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         Button("Re-check") {
                             Task { await store.refreshAll(forceRuntimeCheck: true) }
                         }
@@ -108,9 +113,15 @@ struct PerformanceView: View {
                     Divider()
 
                     RuntimeRow(
-                        name: "Strata Wine Engine",
-                        detail: store.runtimeStatus?.wineVersion ?? "Click \"Install Missing Automatically\" above — no Terminal needed",
-                        isReady: store.runtimeStatus?.wineBinaryURL != nil,
+                        name: "Strata Self-Contained Wine 11 Engine",
+                        detail: {
+                            if let ver = store.runtimeStatus?.wineVersion, store.runtimeStatus?.isCrossOverEngine == true {
+                                let syncTag = store.runtimeStatus?.supportsMSync == true ? "MSync + CrossOver macOS patches" : "Universal macOS 14+ self-contained"
+                                return "\(ver) · \(syncTag)"
+                            }
+                            return "Click \"Install Missing Automatically\" above — self-contained with FreeType, GnuTLS & MoltenVK"
+                        }(),
+                        isReady: store.runtimeStatus?.isCrossOverEngine == true,
                         actionTitle: nil,
                         action: {}
                     )

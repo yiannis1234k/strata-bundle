@@ -1,6 +1,6 @@
 import Foundation
 
-/// Health report of the Strata translation stack (Rosetta 2, Wine, DXMT, DXVK, optional user D3DMetal).
+/// Health report of the Strata translation stack (Rosetta 2, Wine, DXMT, DXVK-macOS, optional user D3DMetal).
 public struct RuntimeStatus: Equatable, Sendable {
     public let isRosettaReady: Bool
     public let wineBinaryURL: URL?
@@ -10,6 +10,7 @@ public struct RuntimeStatus: Equatable, Sendable {
     public let isDXVKInstalled: Bool
     public let isUserD3DMetalInstalled: Bool
     public let isCrossOverEngine: Bool
+    public let supportsMSync: Bool
 
     public init(
         isRosettaReady: Bool,
@@ -19,7 +20,8 @@ public struct RuntimeStatus: Equatable, Sendable {
         isDXMTInstalled: Bool,
         isDXVKInstalled: Bool,
         isUserD3DMetalInstalled: Bool,
-        isCrossOverEngine: Bool = false
+        isCrossOverEngine: Bool = false,
+        supportsMSync: Bool = false
     ) {
         self.isRosettaReady = isRosettaReady
         self.wineBinaryURL = wineBinaryURL
@@ -29,6 +31,7 @@ public struct RuntimeStatus: Equatable, Sendable {
         self.isDXVKInstalled = isDXVKInstalled
         self.isUserD3DMetalInstalled = isUserD3DMetalInstalled
         self.isCrossOverEngine = isCrossOverEngine
+        self.supportsMSync = supportsMSync
     }
 
     public var isCoreReady: Bool {
@@ -42,9 +45,9 @@ public struct RuntimeStatus: Equatable, Sendable {
     public var missingComponents: [String] {
         var list: [String] = []
         if !isRosettaReady { list.append("Rosetta 2") }
-        if wineBinaryURL == nil || !isCrossOverEngine { list.append("Strata CrossOver-Grade Wine Engine") }
-        if !isDXMTInstalled { list.append("DXMT Metal Layer") }
-        if !isDXVKInstalled { list.append("DXVK") }
+        if wineBinaryURL == nil || !isCrossOverEngine { list.append("Strata Self-Contained Wine 11 Engine") }
+        if !isDXMTInstalled { list.append("DXMT 0.80 Metal Layer") }
+        if !isDXVKInstalled { list.append("DXVK-macOS 1.10.3 (Steam/Epic UI)") }
         return list
     }
 }
@@ -58,32 +61,37 @@ public enum RuntimeError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .wineMissing:
-            return "Strata Engine is not set up yet. Click \"Install Automatically\" in Strata to download the CrossOver-grade Wine engine and DXMT."
+            return "Strata Engine is not set up yet. Click \"Install Automatically\" in Strata to download the Wine 11 engine, DXMT, and DXVK-macOS."
         case .rosettaRequired:
             return "Rosetta 2 is required on Apple Silicon Macs to translate x86-64 Windows apps."
         case .invalidD3DMetalBundle:
             return "The selected folder does not contain a valid D3DMetal library (libd3dshared.dylib)."
         case .downloadFailed(let component):
-            return "Could not download \(component). Check your internet connection and try again."
+            return "Could not download or verify \(component). Check your internet connection and try again."
         }
     }
 }
 
-private struct GitHubRelease: Decodable {
-    struct Asset: Decodable {
-        let name: String
-        let browser_download_url: String
-    }
-    let tag_name: String
-    let assets: [Asset]
-}
-
-/// Discovers, verifies, and automatically installs the open-source CrossOver-grade Strata translation stack
-/// (Rosetta 2, Patched CrossOver/Sikarugir Wine 11 with MSync + Metal macdrv, DXMT, and DXVK) directly inside the app.
+/// Discovers, verifies, and automatically installs the open-source self-contained Strata translation stack:
+/// - Self-contained Wine 11.23 (with FreeType, GnuTLS, MoltenVK, GStreamer, Mono, Gecko — zero missing dylibs!)
+///   * macOS 26+: winecx-gptk runtime-v4.9.1 (Wine 11.23 + CrossOver 26.3 macOS patches + MSync + DXMT 0.80 bridge)
+///   * macOS 14/15 & universal fallback: Gcenx wine-devel-11.23-macos-x64 (macOS 10.15+ target, 100% self-contained)
+/// - DXMT v0.80 (MIT, Direct3D 10/11 -> Metal)
+/// - DXVK-macOS 1.10.3-async (Zlib, MoltenVK-compatible Direct3D 10/11 -> Vulkan -> Metal for Steam & Epic UI)
 public actor RuntimeManager {
-    /// Open-source LGPL CrossOver-grade Wine 11 engine with MSync, Metal macdrv visibility, and Steam/Epic fixes built in.
-    public static let crossOverEngineURL = URL(string: "https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineSikarugir11.0_2.tar.xz")!
-    public static let crossOverFallbackURL = URL(string: "https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineCX24.0.7_7.tar.xz")!
+    /// Self-contained Wine 11.23 + CrossOver 26.3 macOS patches + MSync + MoltenVK 1.4.2 + FreeType + GnuTLS + GStreamer (macOS 26+).
+    public static let wineCX26URL = URL(string: "https://github.com/dappermint/winecx-gptk/releases/download/runtime-v4.9.1/Libraries.tar.gz")!
+    /// Self-contained Wine 11.23 + MoltenVK + FreeType + GnuTLS + GStreamer 1.28.1 + Mono + Gecko (macOS 14/15/26+ compatible).
+    public static let wineDevel11URL = URL(string: "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz")!
+    /// MIT-licensed DXMT v0.80 (Direct3D 10/11 -> Metal).
+    public static let dxmtURL = URL(string: "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz")!
+    /// MoltenVK-compatible DXVK-macOS 1.10.3-async (essential for Steam & Epic CEF UI rendering on macOS!).
+    public static let dxvkMacOSURL = URL(string: "https://github.com/Gcenx/DXVK-macOS/releases/download/v1.10.3-20230507-repack/dxvk-macOS-async-v1.10.3-20230507-repack.tar.gz")!
+
+    private static let engineStampFile = ".strata-engine-v26"
+    private static let msyncStampFile = ".strata-msync-capable"
+    private static let dxvkStampFile = ".strata-dxvk-macos-v1"
+    private static let dxmtStampFile = ".strata-dxmt-v080"
 
     private let runner: ProcessRunner
     private var cachedStatus: RuntimeStatus?
@@ -92,7 +100,7 @@ public actor RuntimeManager {
         self.runner = runner
     }
 
-    /// Probes Strata's CrossOver-grade engine first, then bundled/system fallbacks.
+    /// Probes Strata's verified self-contained Wine engine first, ensuring any broken v2.2–v2.5 Sikarugir engine is flagged for upgrade.
     public func inspectRuntime(forceRefresh: Bool = false) async -> RuntimeStatus {
         if !forceRefresh, let cachedStatus, cachedStatus.isFullyReady {
             return cachedStatus
@@ -101,50 +109,66 @@ public actor RuntimeManager {
         let fm = FileManager.default
         let hw = HardwareProfiler.detectCurrentMac()
 
-        let candidateWineRoots: [(url: URL, isCX: Bool)] = [
-            // 1. Strata CrossOver-grade Wine engine (MSync + winemac Metal + Steam/Epic fixes)
-            (StrataPaths.wineCXDirectory, true),
+        let candidateWineRoots: [(url: URL, requireStamp: Bool, defaultMSync: Bool)] = [
+            // 1. Strata self-contained Wine 11 engine (must carry .strata-engine-v26 AND have bundled dylibs)
+            (StrataPaths.wineCXDirectory, true, false),
             // 2. Bundled directly inside Strata.app/Contents/Resources/Runtime/wine
-            (Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/wine"), true),
+            (Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/wine"), false, true),
             // 3. Installed Wine Crossover.app (if present)
-            (URL(fileURLWithPath: "/Applications/Wine Crossover.app/Contents/Resources/wine"), true),
-            // 4. Legacy Strata Wine or plain Wine Stable (triggers 1-click upgrade banner to CrossOver-grade engine)
-            (StrataPaths.wineDirectory, false),
-            (URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine"), false),
-            (URL(fileURLWithPath: "/Applications/Wine Devel.app/Contents/Resources/wine"), false),
-            (URL(fileURLWithPath: "/Applications/Wine Staging.app/Contents/Resources/wine"), false),
-            (URL(fileURLWithPath: "/opt/homebrew"), false),
-            (URL(fileURLWithPath: "/usr/local"), false)
+            (URL(fileURLWithPath: "/Applications/Wine Crossover.app/Contents/Resources/wine"), false, true),
+            // 4. Legacy Strata Wine or system Wine (triggers automatic upgrade to self-contained Strata Wine 11)
+            (StrataPaths.wineDirectory, false, false),
+            (URL(fileURLWithPath: "/Applications/Wine Devel.app/Contents/Resources/wine"), false, false),
+            (URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine"), false, false),
+            (URL(fileURLWithPath: "/Applications/Wine Staging.app/Contents/Resources/wine"), false, false),
+            (URL(fileURLWithPath: "/opt/homebrew"), false, false),
+            (URL(fileURLWithPath: "/usr/local"), false, false)
         ]
 
         var foundWine: URL?
         var foundServer: URL?
-        var foundIsCX = false
+        var foundVerifiedEngine = false
+        var foundSupportsMSync = false
+        var wineVersion: String? = nil
 
         for candidate in candidateWineRoots {
             let bin = candidate.url.appendingPathComponent("bin")
-            let wine64 = bin.appendingPathComponent("wine64")
             let wine = bin.appendingPathComponent("wine")
+            let wine64 = bin.appendingPathComponent("wine64")
             let server = bin.appendingPathComponent("wineserver")
 
-            if fm.isExecutableFile(atPath: wine64.path), fm.isExecutableFile(atPath: server.path) {
-                foundWine = wine64
-                foundServer = server
-                foundIsCX = candidate.isCX
-                break
-            } else if fm.isExecutableFile(atPath: wine.path), fm.isExecutableFile(atPath: server.path) {
-                foundWine = wine
-                foundServer = server
-                foundIsCX = candidate.isCX
-                break
+            // Prefer `bin/wine` (new WoW64 loader) over `bin/wine64`, falling back to `wine64`
+            let pickedWine: URL?
+            if fm.isExecutableFile(atPath: wine.path), fm.isExecutableFile(atPath: server.path) {
+                pickedWine = wine
+            } else if fm.isExecutableFile(atPath: wine64.path), fm.isExecutableFile(atPath: server.path) {
+                pickedWine = wine64
+            } else {
+                pickedWine = nil
             }
-        }
+            guard let pickedWine else { continue }
 
-        var wineVersion: String? = (cachedStatus?.wineBinaryURL == foundWine) ? cachedStatus?.wineVersion : nil
-        if let foundWine, wineVersion == nil {
-            if let result = try? await runner.run(executableURL: foundWine, arguments: ["--version"]),
+            // Check whether this candidate is a verified, self-contained v2.6+ Strata engine
+            let hasStamp = fm.fileExists(atPath: candidate.url.appendingPathComponent(Self.engineStampFile).path)
+            let hasMSync = candidate.defaultMSync || fm.fileExists(atPath: candidate.url.appendingPathComponent(Self.msyncStampFile).path)
+            let hasSelfContainedLibs = Self.hasBundledDylibs(in: candidate.url)
+
+            if candidate.requireStamp {
+                // Skip broken Sikarugir v2.2–v2.5 installs (which had NO .dylib files and no v26 stamp)
+                guard hasStamp && hasSelfContainedLibs else { continue }
+            }
+
+            // Execute `wine --version` to guarantee dyld & Rosetta can actually run this binary on this Mac
+            let probeEnv = Self.probeEnvironment(forWineRoot: candidate.url)
+            if let result = try? await runner.run(executableURL: pickedWine, arguments: ["--version"], environment: probeEnv),
                result.succeeded {
-                wineVersion = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmed = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                foundWine = pickedWine
+                foundServer = server
+                wineVersion = trimmed.isEmpty ? "Wine 11" : trimmed
+                foundVerifiedEngine = candidate.requireStamp || candidate.url.path.contains("Strata.app") || candidate.url.path.contains("Wine Crossover.app")
+                foundSupportsMSync = hasMSync
+                break
             }
         }
 
@@ -152,9 +176,13 @@ public actor RuntimeManager {
         let bundledDXVKDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxvk")
         let userD3DM = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external/libd3dshared.dylib")
 
-        let dxmtReady = Self.containsDLL("d3d11.dll", in: StrataPaths.dxmtDirectory)
+        let dxmtReady = (Self.containsDLL("d3d11.dll", in: StrataPaths.dxmtDirectory)
+                         && fm.fileExists(atPath: StrataPaths.dxmtDirectory.appendingPathComponent(Self.dxmtStampFile).path))
             || Self.containsDLL("d3d11.dll", in: bundledDXMTDir)
-        let dxvkReady = Self.containsDLL("d3d11.dll", in: StrataPaths.dxvkDirectory)
+
+        // Require macOS-native DXVK (stamped .strata-dxvk-macos-v1 or bundled in Strata.app) so broken Linux DXVK 2.x is replaced
+        let dxvkReady = (Self.containsDLL("d3d11.dll", in: StrataPaths.dxvkDirectory)
+                         && fm.fileExists(atPath: StrataPaths.dxvkDirectory.appendingPathComponent(Self.dxvkStampFile).path))
             || Self.containsDLL("d3d11.dll", in: bundledDXVKDir)
 
         let status = RuntimeStatus(
@@ -165,10 +193,30 @@ public actor RuntimeManager {
             isDXMTInstalled: dxmtReady,
             isDXVKInstalled: dxvkReady,
             isUserD3DMetalInstalled: fm.fileExists(atPath: userD3DM.path),
-            isCrossOverEngine: foundIsCX
+            isCrossOverEngine: foundVerifiedEngine,
+            supportsMSync: foundSupportsMSync
         )
         self.cachedStatus = status
         return status
+    }
+
+    private nonisolated static func hasBundledDylibs(in wineRoot: URL) -> Bool {
+        let fm = FileManager.default
+        let libDir = wineRoot.appendingPathComponent("lib")
+        guard let items = try? fm.contentsOfDirectory(atPath: libDir.path) else { return false }
+        return items.contains { $0.hasSuffix(".dylib") }
+    }
+
+    private nonisolated static func probeEnvironment(forWineRoot wineRoot: URL) -> [String: String] {
+        let libPaths = [
+            wineRoot.appendingPathComponent("lib").path,
+            wineRoot.appendingPathComponent("lib/external").path,
+            "/usr/lib"
+        ]
+        return [
+            "DYLD_FALLBACK_LIBRARY_PATH": libPaths.joined(separator: ":"),
+            "WINEDEBUG": "-all"
+        ]
     }
 
     public nonisolated static func containsDLL(_ filename: String, in directory: URL) -> Bool {
@@ -191,7 +239,7 @@ public actor RuntimeManager {
         return false
     }
 
-    /// One-click in-app setup: installs Rosetta 2, Wine, DXMT, and DXVK automatically using parallel multi-stream downloads.
+    /// One-click in-app setup: installs Rosetta 2, self-contained Wine 11, DXMT 0.80, and DXVK-macOS 1.10.3.
     public func bootstrapFullRuntime(
         onProgress: (@Sendable (String, Double) -> Void)? = nil,
         onLog: (@Sendable (String) -> Void)? = nil
@@ -208,13 +256,17 @@ public actor RuntimeManager {
             onLog?("[OK] Rosetta 2 is already installed.\n")
         }
 
-        // 2. Download CrossOver-grade Wine Engine, DXMT, and DXVK concurrently using FastDownloader (6 parallel streams)
+        // 2. Download verified self-contained Wine 11 Engine, DXMT 0.80, and DXVK-macOS 1.10.3
         let needWine = status.wineBinaryURL == nil || !status.isCrossOverEngine
         let needDXMT = !status.isDXMTInstalled
         let needDXVK = !status.isDXVKInstalled
 
         if needWine || needDXMT || needDXVK {
-            onProgress?("Downloading CrossOver-Grade Strata Engine (6-stream)...", 0.35)
+            onProgress?("Downloading verified Wine 11 + Metal graphics layers...", 0.30)
+
+            // Stop any lingering wineserver from an older/broken engine so we never hit a protocol mismatch
+            await killAllWineServers()
+
             try await withThrowingTaskGroup(of: Void.self) { group in
                 if needWine {
                     group.addTask {
@@ -223,35 +275,37 @@ public actor RuntimeManager {
                 }
                 if needDXMT {
                     group.addTask {
-                        try await self.installGitHubTarball(
-                            repo: "3Shain/dxmt",
-                            assetMatcher: { $0.hasSuffix(".tar.gz") },
-                            destination: StrataPaths.dxmtDirectory,
-                            componentName: "DXMT",
-                            onLog: onLog
-                        )
+                        try await self.installDXMT(onLog: onLog)
                     }
                 }
                 if needDXVK {
                     group.addTask {
-                        try await self.installGitHubTarball(
-                            repo: "doitsujin/dxvk",
-                            assetMatcher: { $0.contains("dxvk-") && $0.hasSuffix(".tar.gz") },
-                            destination: StrataPaths.dxvkDirectory,
-                            componentName: "DXVK",
-                            onLog: onLog
-                        )
+                        try await self.installDXVKMacOS(onLog: onLog)
                     }
                 }
                 try await group.waitForAll()
             }
+
+            await killAllWineServers()
         } else {
-            onLog?("[OK] CrossOver-Grade Wine Engine, DXMT, and DXVK are ready.\n")
+            onLog?("[OK] Self-contained Wine 11 Engine, DXMT 0.80, and DXVK-macOS 1.10.3 are ready.\n")
         }
 
-        onProgress?("Strata Engine Ready", 1.0)
+        onProgress?("Verifying Strata Engine...", 0.92)
         status = await inspectRuntime(forceRefresh: true)
+        guard status.isCoreReady else {
+            throw RuntimeError.downloadFailed("Wine 11 runtime verification")
+        }
+        onProgress?("Strata Engine Ready (\(status.wineVersion ?? "Wine 11"))", 1.0)
         return status
+    }
+
+    /// Stops any stale `wineserver` processes across all engines to prevent protocol/MSync mismatches.
+    public func killAllWineServers() async {
+        _ = try? await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/pkill"),
+            arguments: ["-9", "-x", "wineserver"]
+        )
     }
 
     /// Triggers Apple's built-in non-interactive Rosetta 2 installer on Apple Silicon Macs.
@@ -270,37 +324,100 @@ public actor RuntimeManager {
         }
     }
 
-    /// Downloads the open-source CrossOver-grade Wine 11 macOS engine (with MSync, Metal macdrv visibility,
-    /// and Steam/Epic UI fixes) using 6-stream FastDownloader.
+    /// Installs a 100% self-contained Wine 11 engine matching the user's macOS version,
+    /// verifies `wine --version` executes cleanly, and falls back to universal Wine 11.23 if needed.
     private func installWineRuntime(onLog: (@Sendable (String) -> Void)? = nil) async throws {
-        let fm = FileManager.default
-        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("Strata-WineCX-Engine.tar.xz")
-        defer { try? fm.removeItem(at: archiveDest) }
+        let macOSMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
 
-        onLog?("Fast-downloading CrossOver-Grade Wine 11 engine (6 parallel streams)...\n")
-        do {
-            try await FastDownloader.shared.download(from: Self.crossOverEngineURL, to: archiveDest, streams: 6)
-        } catch {
-            onLog?("Primary mirror unavailable, switching to CrossOver 24.0.7 engine...\n")
-            try await FastDownloader.shared.download(from: Self.crossOverFallbackURL, to: archiveDest, streams: 6)
+        // macOS 26+ (Tahoe / Golden Gate): try CrossOver-26.3-patched winecx-gptk (MSync + DXMT 0.80 + MoltenVK 1.4.2) first
+        if macOSMajor >= 26 {
+            onLog?("Detected macOS \(macOSMajor) — installing CrossOver 26.3-patched Wine 11.23 engine (MSync + Metal)...\n")
+            do {
+                try await downloadAndInstallWineArchive(
+                    url: Self.wineCX26URL,
+                    format: .gzipArchive,
+                    archiveName: "Strata-WineCX-11.23.tar.gz",
+                    tarFlags: ["-xzf"],
+                    supportsMSync: true,
+                    label: "Wine 11.23 (CrossOver 26.3 macOS)",
+                    onLog: onLog
+                )
+                return
+            } catch {
+                onLog?("Primary macOS 26+ engine failed (\(error.localizedDescription)); falling back to universal Wine 11.23...\n")
+            }
         }
 
-        let stagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-cx-extract-\(UUID().uuidString)", isDirectory: true)
+        // macOS 14/15 (Sonoma/Sequoia) & universal fallback: Gcenx self-contained Wine 11.23 (FreeType + GnuTLS + MoltenVK + GStreamer)
+        onLog?("Installing universal self-contained Wine 11.23 engine (macOS 14+ compatible)...\n")
+        try await downloadAndInstallWineArchive(
+            url: Self.wineDevel11URL,
+            format: .xzArchive,
+            archiveName: "Strata-WineDevel-11.23.tar.xz",
+            tarFlags: ["-xJf"],
+            supportsMSync: false,
+            label: "Wine 11.23 (Universal macOS)",
+            onLog: onLog
+        )
+    }
+
+    private func downloadAndInstallWineArchive(
+        url: URL,
+        format: ExpectedFileFormat,
+        archiveName: String,
+        tarFlags: [String],
+        supportsMSync: Bool,
+        label: String,
+        onLog: (@Sendable (String) -> Void)?
+    ) async throws {
+        let fm = FileManager.default
+        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent(archiveName)
+        defer { try? fm.removeItem(at: archiveDest) }
+
+        onLog?("Downloading \(label) (6-stream verified)...\n")
+        try await FastDownloader.shared.download(
+            from: url,
+            to: archiveDest,
+            streams: 6,
+            expectedFormat: format
+        )
+
+        let stagingDir = StrataPaths.downloadsDirectory.appendingPathComponent("wine-extract-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: stagingDir) }
 
-        onLog?("Extracting CrossOver-Grade Wine engine...\n")
+        onLog?("Extracting \(label)...\n")
         let tarResult = try await runner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
-            arguments: ["-xf", archiveDest.path, "-C", stagingDir.path],
+            arguments: tarFlags + [archiveDest.path, "-C", stagingDir.path],
             onOutput: onLog
         )
         guard tarResult.succeeded else {
-            throw RuntimeError.downloadFailed("CrossOver-Grade Wine extraction")
+            throw RuntimeError.downloadFailed("\(label) extraction")
         }
 
         guard let wineRoot = findWineRoot(inside: stagingDir) else {
-            throw RuntimeError.downloadFailed("CrossOver-Grade Wine binary layout")
+            throw RuntimeError.downloadFailed("\(label) binary layout")
+        }
+
+        // Remove quarantine on extracted staging tree BEFORE probing `wine --version`
+        _ = try? await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/xattr"),
+            arguments: ["-dr", "com.apple.quarantine", stagingDir.path]
+        )
+
+        // Verify the extracted Wine binary actually executes cleanly on this Mac!
+        let probeBin = fm.isExecutableFile(atPath: wineRoot.appendingPathComponent("bin/wine").path)
+            ? wineRoot.appendingPathComponent("bin/wine")
+            : wineRoot.appendingPathComponent("bin/wine64")
+        let probe = try await runner.run(
+            executableURL: probeBin,
+            arguments: ["--version"],
+            environment: Self.probeEnvironment(forWineRoot: wineRoot)
+        )
+        guard probe.succeeded else {
+            onLog?("Engine verification failed: \(probe.stderr)\n")
+            throw RuntimeError.downloadFailed("\(label) binary verification")
         }
 
         if fm.fileExists(atPath: StrataPaths.wineCXDirectory.path) {
@@ -308,61 +425,117 @@ public actor RuntimeManager {
         }
         try fm.moveItem(at: wineRoot, to: StrataPaths.wineCXDirectory)
 
-        _ = try? await runner.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/xattr"),
-            arguments: ["-dr", "com.apple.quarantine", StrataPaths.wineCXDirectory.path]
+        // If winecx-gptk archive also bundled Libraries/DXMT and Libraries/DXVK, copy them right into place
+        let bundledDXMT = stagingDir.appendingPathComponent("Libraries/DXMT")
+        if fm.fileExists(atPath: bundledDXMT.path), !fm.fileExists(atPath: StrataPaths.dxmtDirectory.appendingPathComponent(Self.dxmtStampFile).path) {
+            if fm.fileExists(atPath: StrataPaths.dxmtDirectory.path) {
+                try? fm.removeItem(at: StrataPaths.dxmtDirectory)
+            }
+            try? fm.moveItem(at: bundledDXMT, to: StrataPaths.dxmtDirectory)
+            try? "ok".write(to: StrataPaths.dxmtDirectory.appendingPathComponent(Self.dxmtStampFile), atomically: true, encoding: .utf8)
+        }
+        let bundledDXVK = stagingDir.appendingPathComponent("Libraries/DXVK")
+        if fm.fileExists(atPath: bundledDXVK.path), !fm.fileExists(atPath: StrataPaths.dxvkDirectory.appendingPathComponent(Self.dxvkStampFile).path) {
+            if fm.fileExists(atPath: StrataPaths.dxvkDirectory.path) {
+                try? fm.removeItem(at: StrataPaths.dxvkDirectory)
+            }
+            try? fm.moveItem(at: bundledDXVK, to: StrataPaths.dxvkDirectory)
+            try? "ok".write(to: StrataPaths.dxvkDirectory.appendingPathComponent(Self.dxvkStampFile), atomically: true, encoding: .utf8)
+        }
+
+        try? "v26-\(label)".write(
+            to: StrataPaths.wineCXDirectory.appendingPathComponent(Self.engineStampFile),
+            atomically: true,
+            encoding: .utf8
         )
-        onLog?("[OK] CrossOver-Grade Strata Wine Engine installed!\n")
+        if supportsMSync {
+            try? "1".write(
+                to: StrataPaths.wineCXDirectory.appendingPathComponent(Self.msyncStampFile),
+                atomically: true,
+                encoding: .utf8
+            )
+        }
+
+        onLog?("[OK] Verified \(label): \(probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines))\n")
     }
 
-    private func installGitHubTarball(
-        repo: String,
-        assetMatcher: (String) -> Bool,
-        destination: URL,
-        componentName: String,
-        onLog: (@Sendable (String) -> Void)? = nil
-    ) async throws {
+    private func installDXMT(onLog: (@Sendable (String) -> Void)? = nil) async throws {
         let fm = FileManager.default
-        let release = try await fetchLatestGitHubRelease(repo: repo)
-        guard let asset = release.assets.first(where: { assetMatcher($0.name) }),
-              let downloadURL = URL(string: asset.browser_download_url) else {
-            throw RuntimeError.downloadFailed(componentName)
-        }
-
-        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("\(componentName)-\(UUID().uuidString).tar.gz")
+        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("dxmt-v0.80.tar.gz")
         defer { try? fm.removeItem(at: archiveDest) }
 
-        onLog?("Fast-downloading \(asset.name)...\n")
-        try await FastDownloader.shared.download(from: downloadURL, to: archiveDest, streams: 6)
+        onLog?("Downloading DXMT v0.80 (Direct3D 11 -> Metal)...\n")
+        try await FastDownloader.shared.download(
+            from: Self.dxmtURL,
+            to: archiveDest,
+            streams: 4,
+            expectedFormat: .gzipArchive
+        )
 
-        if fm.fileExists(atPath: destination.path) {
-            try fm.removeItem(at: destination)
+        if fm.fileExists(atPath: StrataPaths.dxmtDirectory.path) {
+            try fm.removeItem(at: StrataPaths.dxmtDirectory)
         }
-        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        try fm.createDirectory(at: StrataPaths.dxmtDirectory, withIntermediateDirectories: true)
 
         let tarResult = try await runner.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
-            arguments: ["-xzf", archiveDest.path, "-C", destination.path, "--strip-components=1"],
+            arguments: ["-xzf", archiveDest.path, "-C", StrataPaths.dxmtDirectory.path, "--strip-components=1"],
             onOutput: onLog
         )
         guard tarResult.succeeded else {
-            throw RuntimeError.downloadFailed(componentName)
+            throw RuntimeError.downloadFailed("DXMT v0.80")
         }
-        onLog?("\(componentName) \(release.tag_name) installed.\n")
+        try? "v0.80".write(
+            to: StrataPaths.dxmtDirectory.appendingPathComponent(Self.dxmtStampFile),
+            atomically: true,
+            encoding: .utf8
+        )
+        onLog?("[OK] DXMT v0.80 installed.\n")
     }
 
-    private func fetchLatestGitHubRelease(repo: String) async throws -> GitHubRelease {
-        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
-            throw RuntimeError.downloadFailed(repo)
+    private func installDXVKMacOS(onLog: (@Sendable (String) -> Void)? = nil) async throws {
+        let fm = FileManager.default
+        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("dxvk-macos-1.10.3.tar.gz")
+        defer { try? fm.removeItem(at: archiveDest) }
+
+        onLog?("Downloading DXVK-macOS 1.10.3-async (MoltenVK Steam/Epic UI renderer)...\n")
+        try await FastDownloader.shared.download(
+            from: Self.dxvkMacOSURL,
+            to: archiveDest,
+            streams: 4,
+            expectedFormat: .gzipArchive
+        )
+
+        if fm.fileExists(atPath: StrataPaths.dxvkDirectory.path) {
+            try fm.removeItem(at: StrataPaths.dxvkDirectory)
         }
-        var request = URLRequest(url: url)
-        request.setValue("Strata-macOS/1.6", forHTTPHeaderField: "User-Agent")
-        let (data, _) = try await FastDownloader.shared.data(for: request)
-        return try JSONDecoder().decode(GitHubRelease.self, from: data)
+        try fm.createDirectory(at: StrataPaths.dxvkDirectory, withIntermediateDirectories: true)
+
+        let tarResult = try await runner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/tar"),
+            arguments: ["-xzf", archiveDest.path, "-C", StrataPaths.dxvkDirectory.path, "--strip-components=1"],
+            onOutput: onLog
+        )
+        guard tarResult.succeeded else {
+            throw RuntimeError.downloadFailed("DXVK-macOS 1.10.3")
+        }
+        try? "dxvk-macos-1.10.3".write(
+            to: StrataPaths.dxvkDirectory.appendingPathComponent(Self.dxvkStampFile),
+            atomically: true,
+            encoding: .utf8
+        )
+        onLog?("[OK] DXVK-macOS 1.10.3-async installed.\n")
     }
 
     private func findWineRoot(inside directory: URL) -> URL? {
         let fm = FileManager.default
+        // Direct known layout for winecx-gptk
+        let directCX = directory.appendingPathComponent("Libraries/Wine")
+        if fm.isExecutableFile(atPath: directCX.appendingPathComponent("bin/wine").path),
+           fm.isExecutableFile(atPath: directCX.appendingPathComponent("bin/wineserver").path) {
+            return directCX
+        }
+
         guard let enumerator = fm.enumerator(
             at: directory,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -371,9 +544,11 @@ public actor RuntimeManager {
 
         for case let url as URL in enumerator {
             if url.lastPathComponent == "bin" {
-                let wine64 = url.appendingPathComponent("wine64")
                 let wine = url.appendingPathComponent("wine")
-                if fm.isExecutableFile(atPath: wine64.path) || fm.isExecutableFile(atPath: wine.path) {
+                let wine64 = url.appendingPathComponent("wine64")
+                let server = url.appendingPathComponent("wineserver")
+                if (fm.isExecutableFile(atPath: wine.path) || fm.isExecutableFile(atPath: wine64.path)),
+                   fm.isExecutableFile(atPath: server.path) {
                     return url.deletingLastPathComponent()
                 }
             }

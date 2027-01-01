@@ -24,6 +24,17 @@ struct LibraryView: View {
                     }
                     Spacer()
 
+                    if store.hasSteamInstalled {
+                        Button {
+                            Task { await store.syncSteamGames() }
+                        } label: {
+                            Label("Sync Steam Games", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .help("Import downloaded Steam games straight into Strata for 1-click Direct DXMT launch")
+                    }
+
                     Button {
                         store.pendingInstallerURL = nil
                         store.showInstallerSheet = true
@@ -34,16 +45,16 @@ struct LibraryView: View {
                     .controlSize(.large)
                 }
 
-                // Automatic In-App CrossOver-Grade Engine Setup / Upgrade Banner
+                // Automatic In-App Self-Contained Wine 11 + DXVK-macOS Engine Setup / Upgrade Banner
                 if let status = store.runtimeStatus, !status.isFullyReady {
                     HStack(spacing: 14) {
                         Image(systemName: "bolt.shield.fill")
                             .font(.title2)
                             .foregroundStyle(Color(hex: "#3B82F6"))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(status.isCoreReady && !status.isCrossOverEngine ? "Upgrade to CrossOver-Grade Engine (Fixes Black Screen)" : "Set Up Strata Engine")
+                            Text(status.isCoreReady && !status.isCrossOverEngine ? "Upgrade to Verified Wine 11 + DXVK-macOS Engine (Fixes Launch & Black Screen)" : "Set Up Strata Engine")
                                 .font(.headline)
-                            Text("Needed on this Mac: \(status.missingComponents.joined(separator: ", ")). Downloads fast in 6 parallel streams — zero Terminal.")
+                            Text("Needed on this Mac: \(status.missingComponents.joined(separator: ", ")). Verified multi-stream download — zero Terminal.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -147,6 +158,8 @@ struct LibraryView: View {
                                 onQuit: { Task { await store.quit(entry) } },
                                 onToggleFavorite: { Task { await store.toggleFavorite(for: entry) } },
                                 onToggleDock: { Task { await store.toggleDockShortcut(for: entry) } },
+                                onRepairDisplay: { Task { await store.repairDisplay(for: entry.bottle) } },
+                                onOpenLog: { store.openLaunchLogs() },
                                 onOpenDriveC: { store.openDriveC(for: entry.bottle) },
                                 onRemove: { Task { await store.removeApp(entry) } }
                             )
@@ -239,6 +252,8 @@ private struct AppTileCard: View {
     let onQuit: () -> Void
     let onToggleFavorite: () -> Void
     let onToggleDock: () -> Void
+    let onRepairDisplay: () -> Void
+    let onOpenLog: () -> Void
     let onOpenDriveC: () -> Void
     let onRemove: () -> Void
 
@@ -256,6 +271,8 @@ private struct AppTileCard: View {
 
                     Menu {
                         Button(entry.app.hasDockShortcut ? "Remove Mac Dock Shortcut" : "Add to Mac Dock / Spotlight", action: onToggleDock)
+                        Button("Fix Black Screen & Boost Downloads", action: onRepairDisplay)
+                        Button("Open Launch Log", action: onOpenLog)
                         Button("Reveal C: Drive in Finder", action: onOpenDriveC)
                         Divider()
                         Button("Remove from Library", role: .destructive, action: onRemove)

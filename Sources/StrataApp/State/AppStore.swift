@@ -118,6 +118,7 @@ final class AppStore {
     var consoleLog: String = ""
     var statusBanner: String?
     var errorMessage: String?
+    var lastLaunchLogURL: URL?
 
     let runtimeManager: RuntimeManager
     let bottleManager: BottleManager
@@ -207,6 +208,10 @@ final class AppStore {
         }
     }
 
+    var hasSteamInstalled: Bool {
+        allInstalledApps.contains { $0.app.relativeExecutablePath.lowercased().hasSuffix("steam.exe") }
+    }
+
     var filteredInstalledApps: [InstalledAppEntry] {
         allInstalledApps.filter { entry in
             let matchesFav = !favoritesOnly || entry.app.isFavorite
@@ -229,6 +234,13 @@ final class AppStore {
                entry.app.relativeExecutablePath.caseInsensitiveCompare(recipe.postInstallExecutable) == .orderedSame {
                 return true
             }
+            let lowerExe = entry.app.relativeExecutablePath.lowercased()
+            if recipe.id == "steam" && lowerExe.hasSuffix("steam.exe") {
+                return true
+            }
+            if recipe.id == "epic-games" && lowerExe.hasSuffix("epicgameslauncher.exe") {
+                return true
+            }
             let cleanRecipeName = recipe.name.replacingOccurrences(of: " for Windows", with: "")
             return entry.app.name.caseInsensitiveCompare(recipe.name) == .orderedSame
                 || entry.app.name.caseInsensitiveCompare(cleanRecipeName) == .orderedSame
@@ -238,10 +250,11 @@ final class AppStore {
     func bootstrap() async {
         await refreshAll(forceRuntimeCheck: true)
         startMemoryPolling()
-        // Pre-warm primary container's wineserver in the background so apps launch much faster
-        if let primary = bottles.first, runtimeStatus?.isCoreReady == true {
+        // Only pre-warm wineserver when the verified engine is fully installed, using the exact matching bottle env
+        if let primary = bottles.first, runtimeStatus?.isFullyReady == true {
+            let hw = hardware
             Task.detached(priority: .utility) { [bottleManager] in
-                await bottleManager.warmUpServer(for: primary)
+                await bottleManager.warmUpServer(for: primary, hardware: hw)
             }
         }
     }
@@ -357,13 +370,21 @@ final class AppStore {
     // MARK: - Bottle Actions
 
     func createBottle(name: String, preset: BottlePreset) async {
+        if runtimeStatus?.isFullyReady != true {
+            await setupRuntimeEngine()
+        }
         activeTask = ActiveTaskState(title: "Creating \(name)", stage: "Initializing container...", progress: 0.25, isRunning: true)
         consoleLog = ""
         do {
+            var settings = BottleSettings.recommended(for: preset, hardware: hardware)
+            if defaultMetalHUD {
+                settings.metalHUD = true
+            }
             let created = try await bottleManager.createBottle(
                 name: name,
                 preset: preset,
                 hardware: hardware,
+                settingsOverride: settings,
                 onLog: { [weak self] line in
                     Task { @MainActor in self?.consoleLog.append(line) }
                 }
@@ -383,7 +404,7 @@ final class AppStore {
             try await bottleManager.save(bottle)
             if let status = runtimeStatus, status.isCoreReady {
                 try await bottleManager.applyRegistryConfiguration(for: bottle, hardware: hardware, runtime: status)
-                try await bottleManager.deployGraphicsBackend(for: bottle)
+                try await bottleManager.deployGraphicsBackend(for: bottle, runtime: status)
             }
             await refreshAll()
             statusBanner = "Saved settings for \"\(bottle.name)\"."
@@ -410,6 +431,12 @@ final class AppStore {
             pendingInstallerURL = nil
             showInstallerSheet = true
             return
+        }
+
+        // Guarantee verified self-contained Wine 11 + DXMT + DXVK-macOS are ready before installing
+        if runtimeStatus?.isFullyReady != true {
+            await setupRuntimeEngine()
+            guard runtimeStatus?.isCoreReady == true else { return }
         }
 
         activeTask = ActiveTaskState(title: "Installing \(recipe.name)", stage: "Starting...", progress: 0.05, isRunning: true)
@@ -445,6 +472,10 @@ final class AppStore {
     }
 
     func runCustomInstaller(fileURL: URL, bottle: Bottle, appDisplayName: String, category: AppCategory) async {
+        if runtimeStatus?.isFullyReady != true {
+            await setupRuntimeEngine()
+            guard runtimeStatus?.isCoreReady == true else { return }
+        }
         activeTask = ActiveTaskState(title: "Installing \(appDisplayName)", stage: "Running Windows installer...", progress: 0.45, isRunning: true)
         consoleLog = ""
         do {
@@ -489,13 +520,13 @@ final class AppStore {
         }
     }
 
-    // MARK: - App Launch, Favorites, Dock Shortcuts & RAM Reclaim
+    // MARK: - App Launch, Steam Sync, Favorites, Dock Shortcuts & RAM Reclaim
 
     func launch(_ entry: InstalledAppEntry) async {
-        // Guarantee Steam/Windows apps never launch on an outdated Wine Stable engine
-        let isSteam = entry.app.relativeExecutablePath.lowercased().hasSuffix("steam.exe")
-        if runtimeStatus?.isCoreReady != true || (isSteam && runtimeStatus?.isCrossOverEngine != true) {
+        // Always ensure verified self-contained Wine 11 + DXMT + DXVK-macOS before launching ANY app
+        if runtimeStatus?.isFullyReady != true {
             await setupRuntimeEngine()
+            guard runtimeStatus?.isCoreReady == true else { return }
         }
 
         let desktopSize: String
@@ -507,20 +538,70 @@ final class AppStore {
             desktopSize = "1440x900"
         }
 
+        let launchStartedAt = Date()
+        let appID = entry.app.id
+        let appName = entry.app.name
+        let bottle = entry.bottle
+        let lowerExe = entry.app.relativeExecutablePath.lowercased()
+        let isLauncher = lowerExe.hasSuffix("steam.exe") || lowerExe.hasSuffix("epicgameslauncher.exe")
+
         do {
-            let pid = try await bottleManager.launchApp(
+            let result = try await bottleManager.launchApp(
                 entry.app,
-                in: entry.bottle,
+                in: bottle,
                 hardware: hardware,
-                virtualDesktopSize: desktopSize
+                virtualDesktopSize: desktopSize,
+                onExit: { [weak self] exitCode in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.runningAppIDs.remove(appID)
+                        self.runningAppPIDs.removeValue(forKey: appID)
+
+                        let elapsed = Date().timeIntervalSince(launchStartedAt)
+                        if exitCode != 0 && elapsed < 3.0 {
+                            self.errorMessage = "\(appName) exited immediately (code \(exitCode)). Open Performance → Launch Logs to see why, or click Fix Black Screen on its container."
+                        } else if self.autoReclaimOnQuit && bottle.settings.autoReclaimRAM && !isLauncher {
+                            let stillRunningInBottle = bottle.pinnedApps.contains { self.runningAppIDs.contains($0.id) }
+                            if !stillRunningInBottle {
+                                try? await self.bottleManager.reclaimMemory(for: bottle)
+                                self.memory = HardwareProfiler.currentMemoryTelemetry()
+                            }
+                        }
+                    }
+                }
             )
-            runningAppIDs.insert(entry.app.id)
-            runningAppPIDs[entry.app.id] = pid
-            statusBanner = isSteam
-                ? "Launched Steam (\(desktopSize) Virtual Desktop)."
-                : "Launched \(entry.app.name)."
+            lastLaunchLogURL = result.logFileURL
+            runningAppIDs.insert(appID)
+            runningAppPIDs[appID] = result.pid
+            if result.resolvedBottle != bottle {
+                await refreshAll()
+            }
+            if lowerExe.hasSuffix("steam.exe") {
+                statusBanner = "Launched Steam (DXVK-macOS UI + Fast Downloads). First launch may take 1–2 min to update."
+            } else if lowerExe.hasSuffix("epicgameslauncher.exe") {
+                statusBanner = "Launched Epic Games Launcher (DXVK-macOS UI)."
+            } else if entry.app.steamAppID != nil {
+                statusBanner = "Launched \(appName) directly with \(bottle.settings.graphicsBackend.displayName)."
+            } else {
+                statusBanner = "Launched \(appName)."
+            }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func syncSteamGames() async {
+        var totalAdded = 0
+        for bottle in bottles {
+            if let result = try? await bottleManager.syncInstalledSteamGames(in: bottle) {
+                totalAdded += result.addedCount
+            }
+        }
+        await refreshAll()
+        if totalAdded > 0 {
+            statusBanner = "Added \(totalAdded) installed Steam game\(totalAdded == 1 ? "" : "s") to your Library for 1-click DXMT launch."
+        } else {
+            statusBanner = "Steam Library is up to date. Download games inside Steam, then click Sync Steam Games to launch them directly."
         }
     }
 
@@ -624,16 +705,35 @@ final class AppStore {
         statusBanner = "Cleared installer download cache."
     }
 
+    func clearShaderCache() {
+        let fm = FileManager.default
+        if let items = try? fm.contentsOfDirectory(at: StrataPaths.shaderCacheDirectory, includingPropertiesForKeys: nil) {
+            for item in items {
+                try? fm.removeItem(at: item)
+            }
+        }
+        statusBanner = "Cleared Metal/DXMT shader cache. Shaders will rebuild cleanly on next launch."
+    }
+
+    func openLaunchLogs() {
+        try? StrataPaths.ensureBaseDirectoriesExist()
+        if let log = lastLaunchLogURL, FileManager.default.fileExists(atPath: log.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([log])
+        } else {
+            NSWorkspace.shared.open(StrataPaths.logsDirectory)
+        }
+    }
+
     func setupRuntimeEngine() async {
         activeTask = ActiveTaskState(
             title: "Setting Up Strata Engine",
-            stage: "Checking Rosetta 2, Wine & DXMT...",
+            stage: "Checking Rosetta 2, Wine 11, DXMT & DXVK-macOS...",
             progress: 0.05,
             isRunning: true
         )
         consoleLog = ""
         do {
-            _ = try await runtimeManager.bootstrapFullRuntime(
+            let status = try await runtimeManager.bootstrapFullRuntime(
                 onProgress: { [weak self] stage, pct in
                     Task { @MainActor in
                         self?.activeTask = ActiveTaskState(
@@ -650,7 +750,7 @@ final class AppStore {
             )
             await refreshAll(forceRuntimeCheck: true)
             activeTask = nil
-            statusBanner = "Strata Engine ready (Rosetta 2 + Wine + DXMT + DXVK installed)."
+            statusBanner = "Strata Engine ready (\(status.wineVersion ?? "Wine 11") + DXMT 0.80 + DXVK-macOS)."
         } catch {
             activeTask = nil
             errorMessage = error.localizedDescription

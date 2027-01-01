@@ -101,6 +101,11 @@ struct SettingsView: View {
                             store.clearDownloadCache()
                         }
                         .buttonStyle(.bordered)
+
+                        Button("Clear Shader Cache") {
+                            store.clearShaderCache()
+                        }
+                        .buttonStyle(.bordered)
                     }
                     .padding(.top, 4)
                 }
@@ -108,28 +113,35 @@ struct SettingsView: View {
 
                 // Files & Storage Shortcuts
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Folders & Storage")
+                    Text("Folders & Diagnostics")
                         .font(.headline)
 
                     HStack(spacing: 10) {
                         Button {
                             store.openFolder(StrataPaths.bottlesDirectory)
                         } label: {
-                            Label("Open Containers Folder", systemImage: "folder")
+                            Label("Containers", systemImage: "folder")
                         }
                         .buttonStyle(.bordered)
 
                         Button {
                             store.openFolder(StrataPaths.shortcutsDirectory)
                         } label: {
-                            Label("Open Mac Dock Shortcuts", systemImage: "app.badge")
+                            Label("Dock Shortcuts", systemImage: "app.badge")
                         }
                         .buttonStyle(.bordered)
 
                         Button {
                             store.openFolder(StrataPaths.runtimeDirectory)
                         } label: {
-                            Label("Open Runtime Folder", systemImage: "cpu")
+                            Label("Runtime", systemImage: "cpu")
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            store.openLaunchLogs()
+                        } label: {
+                            Label("Launch Logs", systemImage: "doc.text.magnifyingglass")
                         }
                         .buttonStyle(.bordered)
                     }

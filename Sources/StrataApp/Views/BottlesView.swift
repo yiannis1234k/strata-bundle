@@ -129,7 +129,7 @@ private struct BottleDetailInspector: View {
                     }
                     Spacer()
 
-                    Button("Fix Black Screen", action: onRepairDisplay)
+                    Button("Fix Black Screen & Boost Downloads", action: onRepairDisplay)
                         .buttonStyle(.bordered)
                     Button("Open C: Drive", action: onOpenDriveC)
                         .buttonStyle(.bordered)
@@ -184,10 +184,21 @@ private struct BottleDetailInspector: View {
                         }
                     }
 
-                    Toggle("8GB Compact Memory Mode (MetalFX + Lower Shader Footprint)", isOn: $draft.settings.lowMemoryMode)
-                    Toggle("Steam Lean Mode (Disables heavy Chromium chat/friends helpers)", isOn: $draft.settings.steamLeanMode)
+                    Picker("Performance Profile", selection: $draft.settings.performanceProfile) {
+                        ForEach(PerformanceProfile.allCases) { profile in
+                            Text(profile.displayName).tag(profile)
+                        }
+                    }
+
+                    Text(draft.settings.performanceProfile.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Toggle("8GB Compact Memory Mode (60 FPS Pacing + MetalFX for Games)", isOn: $draft.settings.lowMemoryMode)
+                    Toggle("Steam Lean Mode (Skips heavy friends UI to save RAM)", isOn: $draft.settings.steamLeanMode)
                     Toggle("Auto-Reclaim RAM when apps close", isOn: $draft.settings.autoReclaimRAM)
                     Toggle("Retina High-DPI Scaling (Best for Work & Business Apps)", isOn: $draft.settings.retinaMode)
+                    Toggle("Virtual Desktop Window (Optional fallback for stubborn window sizing)", isOn: $draft.settings.useVirtualDesktop)
                     Toggle("Show Metal Performance HUD (FPS & RAM overlay)", isOn: $draft.settings.metalHUD)
                 }
                 .strataCard()

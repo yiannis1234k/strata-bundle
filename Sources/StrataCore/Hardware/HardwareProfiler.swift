@@ -88,14 +88,15 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
     }
 
     /// Default environment variables recommended for fast Wine loading and smooth execution on M-Series Macs.
-    /// IMPORTANT: Graphics DLL overrides (d3d11/dxgi/d3d10core) live in Wine's Registry (`DllOverrides` + per-app `AppDefaults`),
-    /// NOT in `WINEDLLOVERRIDES`, because `WINEDLLOVERRIDES` overrides `AppDefaults` and would force DXMT onto
-    /// `steamwebhelper.exe` and `EpicGamesLauncher.exe` (causing black windows).
+    /// IMPORTANT: Graphics DLL overrides for Steam/Epic vs games are applied per-launch so Steam/Epic UI uses
+    /// app-local DXVK-macOS while games get native DXMT Metal translation.
     public func recommendedWineEnvironment(
         backend: GraphicsBackend,
         syncMode: SyncMode,
         metalHUD: Bool,
-        lowMemoryMode: Bool
+        lowMemoryMode: Bool,
+        performanceProfile: PerformanceProfile = .balanced,
+        enableGameMetalFX: Bool = false
     ) -> [String: String] {
         var env: [String: String] = [
             "LANG": "en_US.UTF-8",
@@ -104,9 +105,19 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             "WINEDEBUG": "-all",
             "WINE_DISABLE_FAST_SYNC": "0",
             "STAGING_SHARED_MEMORY": "1",
+            "ROSETTA_ADVERTISE_AVX": "1",
+            "WINE_LARGE_ADDRESS_AWARE": "1",
             "MTL_SHADER_VALIDATION": "0",
+            "MVK_CONFIG_LOG_LEVEL": "1",
+            "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS": "1",
+            "MVK_CONFIG_RESUME_LOST_DEVICE": "1",
+            "MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS": "0",
             "DXVK_LOG_LEVEL": "none",
+            "DXVK_ASYNC": "1",
+            "DXVK_STATE_CACHE": "1",
+            "DXVK_STATE_CACHE_PATH": StrataPaths.shaderCacheDirectory.path,
             "DXMT_LOG_LEVEL": "none",
+            "DXMT_SHADER_CACHE_PATH": StrataPaths.shaderCacheDirectory.path,
             "WINEDLLOVERRIDES": "winemenubuilder.exe=d"
         ]
 
@@ -124,33 +135,28 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
 
         switch backend {
         case .dxmt:
-            // Never force MetalFX spatial swapchain globally — it causes solid black windows in Steam & 2D UIs
-            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
-            env["DXMT_SHADER_CACHE"] = StrataPaths.shaderCacheDirectory.path
-            if lowMemoryMode {
-                env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
+            // Only activate MetalFX spatial upscaling for actual games on 8GB/Cool Macs — NEVER for launchers/2D UIs
+            let useCool = lowMemoryMode || performanceProfile == .cool8GB
+            if enableGameMetalFX && useCool {
+                env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
+                env["DXMT_CONFIG"] = "d3d11.metalSpatialUpscaleFactor=1.5;d3d11.preferredMaxFrameRate=60"
+            } else {
+                env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
+                if useCool {
+                    env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
+                }
             }
         case .dxvk:
-            env["MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS"] = "1"
-            env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
-            env["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "0"
-            env["DXVK_ASYNC"] = "1"
-            env["DXVK_STATE_CACHE"] = "1"
-            env["DXVK_STATE_CACHE_PATH"] = StrataPaths.shaderCacheDirectory.path
+            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         case .d3dMetalUserSupplied:
-            env["ROSETTA_ADVERTISE_AVX"] = "1"
-            env["D3DM_ENABLE_METALFX"] = lowMemoryMode ? "1" : "0"
+            env["D3DM_ENABLE_METALFX"] = (enableGameMetalFX && (lowMemoryMode || performanceProfile == .cool8GB)) ? "1" : "0"
         case .wineD3D:
+            env["WINE_D3D_CONFIG"] = "renderer=gl"
             env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=b;winemenubuilder.exe=d"
         }
 
         if metalHUD {
             env["MTL_HUD_ENABLED"] = "1"
-        }
-
-        if lowMemoryMode {
-            // Keep 8GB M-Series Macs smooth without swap thrashing
-            env["WINE_LARGE_ADDRESS_AWARE"] = "1"
         }
 
         return env

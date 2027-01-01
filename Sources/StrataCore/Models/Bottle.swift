@@ -132,6 +132,34 @@ public enum BottlePreset: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
+/// Thermal & memory tuning profile for M-Series Macs (especially fanless / 8GB models).
+public enum PerformanceProfile: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Tuned for 8GB M-Series & MacBook Air: 60 FPS cap, MetalFX upscaling (1.5x) for games, shader caching, aggressive RAM reclaim.
+    case cool8GB
+    /// Balanced smoothness & visuals for 16GB+ M-Series Macs (no forced upscale, full shader caching).
+    case balanced
+    /// Uncapped FPS & native resolution for plugged-in Pro/Max/Ultra Macs.
+    case maxFPS
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .cool8GB: return "8GB Smooth & Cool (MacBook Air / 8GB)"
+        case .balanced: return "Balanced (Recommended 16GB+)"
+        case .maxFPS: return "Max FPS (Uncapped)"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .cool8GB: return "Caps games at 60 FPS, enables MetalFX upscaling (1.5x) for games, and caches Metal shaders to stop stutter on 8GB Macs."
+        case .balanced: return "Full native resolution with persistent Metal shader cache and balanced memory usage."
+        case .maxFPS: return "Uncapped frame rate and maximum GPU throughput for plugged-in M-Series Pro/Max Macs."
+        }
+    }
+}
+
 /// Per-bottle tuning settings.
 public struct BottleSettings: Codable, Equatable, Sendable {
     public var windowsVersion: WindowsVersion
@@ -142,22 +170,28 @@ public struct BottleSettings: Codable, Equatable, Sendable {
     public var metalHUD: Bool
     /// Automatically enabled on 8GB Macs: trims Steam helpers, enables MetalFX spatial scaling, and frees idle Wine processes.
     public var lowMemoryMode: Bool
-    /// Auto-terminate wineserver 15 seconds after the last app in this bottle exits.
+    /// Auto-terminate wineserver when the last app in this bottle exits.
     public var autoReclaimRAM: Bool
-    /// Launches Steam with reduced Chromium helper overhead (-nochatui -nofriendsui -cef-disable-gpu-compositing).
+    /// Launches Steam with reduced Chromium helper overhead (-nofriendsui).
     public var steamLeanMode: Bool
+    /// Thermal / frame-pacing profile for less strong & 8GB Macs.
+    public var performanceProfile: PerformanceProfile
+    /// Optional Wine virtual desktop mode (off by default for native macOS windows like CrossOver).
+    public var useVirtualDesktop: Bool
     public var customEnvironment: [String: String]
 
     public init(
         windowsVersion: WindowsVersion = .win10,
         graphicsBackend: GraphicsBackend = .dxmt,
         syncMode: SyncMode = .msync,
-        retinaMode: Bool = true,
+        retinaMode: Bool = false,
         dpiScale: Int = 96,
         metalHUD: Bool = false,
         lowMemoryMode: Bool = false,
         autoReclaimRAM: Bool = true,
         steamLeanMode: Bool = false,
+        performanceProfile: PerformanceProfile = .balanced,
+        useVirtualDesktop: Bool = false,
         customEnvironment: [String: String] = [:]
     ) {
         self.windowsVersion = windowsVersion
@@ -169,7 +203,31 @@ public struct BottleSettings: Codable, Equatable, Sendable {
         self.lowMemoryMode = lowMemoryMode
         self.autoReclaimRAM = autoReclaimRAM
         self.steamLeanMode = steamLeanMode
+        self.performanceProfile = performanceProfile
+        self.useVirtualDesktop = useVirtualDesktop
         self.customEnvironment = customEnvironment
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case windowsVersion, graphicsBackend, syncMode, retinaMode, dpiScale, metalHUD
+        case lowMemoryMode, autoReclaimRAM, steamLeanMode, performanceProfile, useVirtualDesktop, customEnvironment
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.windowsVersion = try c.decodeIfPresent(WindowsVersion.self, forKey: .windowsVersion) ?? .win10
+        self.graphicsBackend = try c.decodeIfPresent(GraphicsBackend.self, forKey: .graphicsBackend) ?? .dxmt
+        self.syncMode = try c.decodeIfPresent(SyncMode.self, forKey: .syncMode) ?? .msync
+        self.retinaMode = try c.decodeIfPresent(Bool.self, forKey: .retinaMode) ?? false
+        self.dpiScale = try c.decodeIfPresent(Int.self, forKey: .dpiScale) ?? 96
+        self.metalHUD = try c.decodeIfPresent(Bool.self, forKey: .metalHUD) ?? false
+        let lowMem = try c.decodeIfPresent(Bool.self, forKey: .lowMemoryMode) ?? false
+        self.lowMemoryMode = lowMem
+        self.autoReclaimRAM = try c.decodeIfPresent(Bool.self, forKey: .autoReclaimRAM) ?? true
+        self.steamLeanMode = try c.decodeIfPresent(Bool.self, forKey: .steamLeanMode) ?? lowMem
+        self.performanceProfile = try c.decodeIfPresent(PerformanceProfile.self, forKey: .performanceProfile) ?? (lowMem ? .cool8GB : .balanced)
+        self.useVirtualDesktop = try c.decodeIfPresent(Bool.self, forKey: .useVirtualDesktop) ?? false
+        self.customEnvironment = try c.decodeIfPresent([String: String].self, forKey: .customEnvironment) ?? [:]
     }
 
     public static func recommended(for preset: BottlePreset, hardware: MacHardwareProfile) -> BottleSettings {
@@ -178,12 +236,14 @@ public struct BottleSettings: Codable, Equatable, Sendable {
             windowsVersion: preset.defaultWindowsVersion,
             graphicsBackend: preset.defaultBackend,
             syncMode: .msync,
-            retinaMode: preset == .productivity || !isCompact8GB,
+            retinaMode: preset == .productivity,
             dpiScale: preset == .productivity ? 144 : 96,
             metalHUD: false,
             lowMemoryMode: isCompact8GB,
-            autoReclaimRAM: isCompact8GB,
-            steamLeanMode: isCompact8GB && preset == .gaming
+            autoReclaimRAM: true,
+            steamLeanMode: isCompact8GB && preset == .gaming,
+            performanceProfile: isCompact8GB ? .cool8GB : .balanced,
+            useVirtualDesktop: false
         )
     }
 }

@@ -36,7 +36,7 @@ public actor CatalogService {
             id: "epic-games",
             name: "Epic Games Launcher",
             tagline: "Access Epic Store titles & Unreal projects",
-            description: "Runs the Windows Epic Games client inside a DXMT-accelerated Windows 10 container with Retina display support.",
+            description: "Runs the Windows Epic Games client inside a DXMT + DXVK-macOS Windows 10 container tuned for Apple Silicon.",
             category: .gaming,
             recommendedPreset: .gaming,
             recommendedBackend: .dxmt,
@@ -45,8 +45,8 @@ public actor CatalogService {
             worksGreatOnM18GB: true,
             installerURL: "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi",
             installerArguments: ["/qn"],
-            postInstallExecutable: "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe",
-            dependencies: ["dxmt"],
+            postInstallExecutable: "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe",
+            dependencies: ["dxmt", "dxvk"],
             iconSymbol: "sparkles.tv.fill",
             accentHex: "#7C3AED",
             isFeatured: false,
@@ -195,18 +195,25 @@ public actor CatalogService {
         settings.graphicsBackend = recipe.recommendedBackend
         settings.windowsVersion = recipe.recommendedWindowsVersion
 
-        // Start fast multi-stream download in parallel while Wine initializes the container
+        // Start verified fast multi-stream download in parallel while Wine initializes the container
         async let installerDownloadTask: URL? = {
             if let customInstallerURL {
                 return customInstallerURL
             } else if let urlString = recipe.installerURL, let remoteURL = URL(string: urlString) {
                 let fileName = remoteURL.lastPathComponent.isEmpty ? "\(recipe.id)-setup.exe" : remoteURL.lastPathComponent
                 let cached = StrataPaths.downloadsDirectory.appendingPathComponent(fileName)
-                if !FileManager.default.fileExists(atPath: cached.path) {
-                    onLog?("Fast-downloading \(fileName) (multi-stream)...\n")
-                    try await FastDownloader.shared.download(from: remoteURL, to: cached, streams: 6)
+                let expectedFormat: ExpectedFileFormat = fileName.lowercased().hasSuffix(".msi") ? .windowsMSI : .windowsPE
+                if !FastDownloader.isValidFile(at: cached, format: expectedFormat, minBytes: 50_000) {
+                    try? FileManager.default.removeItem(at: cached)
+                    onLog?("Fast-downloading \(fileName) (verified multi-stream)...\n")
+                    try await FastDownloader.shared.download(
+                        from: remoteURL,
+                        to: cached,
+                        streams: 6,
+                        expectedFormat: expectedFormat
+                    )
                 } else {
-                    onLog?("Using cached \(fileName).\n")
+                    onLog?("Using verified cached \(fileName).\n")
                 }
                 return cached
             }
@@ -248,7 +255,7 @@ public actor CatalogService {
         if !resolvedExe.isEmpty {
             let expectedURL = bottle.driveCURL.appendingPathComponent(resolvedExe)
             if !FileManager.default.fileExists(atPath: expectedURL.path) {
-                // Auto-detect installed exe (e.g. EpicGamesLauncher.exe in Program Files vs Program Files (x86))
+                // Auto-detect installed exe (e.g. EpicGamesLauncher.exe in Program Files vs Program Files (x86) or Win32 vs Win64)
                 let afterExes = await bottleManager.snapshotProgramExecutables(in: bottle)
                 let targetName = URL(fileURLWithPath: resolvedExe).lastPathComponent.lowercased()
                 let newExes = afterExes.subtracting(beforeExes)
@@ -267,7 +274,6 @@ public actor CatalogService {
                 iconSymbol: recipe.iconSymbol,
                 accentHex: recipe.accentHex
             )
-            // Instantly extract the real icon from the installed Windows .exe
             if let extractedIcon = AppIconExtractor.extractAndCacheIcon(for: app, in: updated) {
                 app.cachedIconPath = extractedIcon.path
             }

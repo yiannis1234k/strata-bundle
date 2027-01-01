@@ -89,15 +89,22 @@ jobs:
 
           ls -lh Resources/CatalogIcons/
 
-      - name: Install create-dmg & mingw-w64 and compile Steam CEF wrapper
+      - name: Install create-dmg and bundle DXMT v0.80 + DXVK-macOS 1.10.3
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg mingw-w64
-          mkdir -p Resources/Helpers
-          x86_64-w64-mingw32-gcc -municode -O2 -Wall -Wextra -static -lshell32 -mwindows \
-            -o Resources/Helpers/steamwebhelper_wrapper.exe \
-            Helpers/steamwebhelper_wrapper.c
-          ls -lh Resources/Helpers/steamwebhelper_wrapper.exe
-          file Resources/Helpers/steamwebhelper_wrapper.exe
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg
+          mkdir -p Runtime/dxmt Runtime/dxvk
+
+          echo "Downloading DXMT v0.80 (MIT, Direct3D 10/11 -> Metal)..."
+          curl -fsSL "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz" -o /tmp/dxmt.tar.gz
+          tar -xzf /tmp/dxmt.tar.gz -C Runtime/dxmt --strip-components=1
+          rm -f /tmp/dxmt.tar.gz
+
+          echo "Downloading DXVK-macOS 1.10.3-async (MoltenVK Steam/Epic UI renderer)..."
+          curl -fsSL "https://github.com/Gcenx/DXVK-macOS/releases/download/v1.10.3-20230507-repack/dxvk-macOS-async-v1.10.3-20230507-repack.tar.gz" -o /tmp/dxvk.tar.gz
+          tar -xzf /tmp/dxvk.tar.gz -C Runtime/dxvk --strip-components=1
+          rm -f /tmp/dxvk.tar.gz
+
+          ls -lh Runtime/dxmt/ Runtime/dxvk/
 
       - name: Import Apple Developer ID Certificate (when configured)
         env:

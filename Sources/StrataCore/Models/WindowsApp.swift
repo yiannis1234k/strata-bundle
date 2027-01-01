@@ -38,6 +38,8 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
     public var isFavorite: Bool
     /// Local path to the real extracted `.png`/`.ico` icon cached from the Windows `.exe`.
     public var cachedIconPath: String?
+    /// Optional Steam AppID for games auto-imported from `steamapps/appmanifest_*.acf` (enables 1-click Direct DXMT Launch).
+    public var steamAppID: Int?
 
     public init(
         id: UUID = UUID(),
@@ -51,7 +53,8 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
         lastLaunchedAt: Date? = nil,
         hasDockShortcut: Bool = false,
         isFavorite: Bool = false,
-        cachedIconPath: String? = nil
+        cachedIconPath: String? = nil,
+        steamAppID: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -65,6 +68,7 @@ public struct WindowsApp: Codable, Identifiable, Equatable, Sendable {
         self.hasDockShortcut = hasDockShortcut
         self.isFavorite = isFavorite
         self.cachedIconPath = cachedIconPath
+        self.steamAppID = steamAppID
     }
 
     public func executableURL(in bottle: Bottle) -> URL {
