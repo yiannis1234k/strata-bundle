@@ -628,7 +628,7 @@ public actor BottleManager {
             let steamDir = exeURL.deletingLastPathComponent()
 
             // One-time v2.6 migration: clear stale broken v1.5-v2.5 registry/caches/wrapper and switch to DXVK-macOS CEF
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v26")
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v28")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
@@ -679,7 +679,7 @@ public actor BottleManager {
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else if isEpic {
             let epicBinDir = exeURL.deletingLastPathComponent()
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v26")
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v28")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
