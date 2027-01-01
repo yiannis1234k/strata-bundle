@@ -81,7 +81,11 @@ public enum RuntimeError: LocalizedError, Sendable {
 public actor RuntimeManager {
     /// Self-contained Wine 11.23 + CrossOver 26.3 macOS patches + MSync + MoltenVK 1.4.2 + FreeType + GnuTLS + GStreamer (macOS 26+).
     public static let wineCX26URL = URL(string: "https://github.com/dappermint/winecx-gptk/releases/download/runtime-v4.9.1/Libraries.tar.gz")!
-    /// Self-contained Wine 11.23 + MoltenVK + FreeType + GnuTLS + GStreamer 1.28.1 + Mono + Gecko (macOS 14/15/26+ compatible).
+    /// CrossOver 26.3-patched Wine 11.0 (LGPL, minMacOS 14.0) with winemac.so cross-process remote-layer patch + MSync (fixes M1 8GB macOS 14/15 black screen!).
+    public static let wineCX14URL = URL(string: "https://github.com/gauthierpiarrette/highball-engine/releases/download/engine-wine-11.0-20260920T024505Z-0011b-lasterror-inline/engine-wine-11.0-20260920T024505Z-0011b-lasterror-inline.tar.gz")!
+    /// Companion LGPL/Apache macOS frameworks (FreeType, GnuTLS, MoltenVK, GStreamer) for the macOS 14+ CrossOver 26.3 engine.
+    public static let wineCX14FrameworksURL = URL(string: "https://github.com/gauthierpiarrette/highball-engine/releases/download/inputs-sikarugir-v1.0/Template-1.0.11.tar.xz")!
+    /// Fallback universal Wine 11.23 (macOS 10.15+).
     public static let wineDevel11URL = URL(string: "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz")!
     /// MIT-licensed DXMT v0.80 (Direct3D 10/11 -> Metal).
     public static let dxmtURL = URL(string: "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz")!
@@ -100,7 +104,7 @@ public actor RuntimeManager {
         self.runner = runner
     }
 
-    /// Probes Strata's verified self-contained Wine engine first, ensuring any broken v2.2–v2.5 Sikarugir engine is flagged for upgrade.
+    /// Probes Strata's verified CrossOver-patched Wine 11 engine first, automatically upgrading plain upstream Wine engines.
     public func inspectRuntime(forceRefresh: Bool = false) async -> RuntimeStatus {
         if !forceRefresh, let cachedStatus, cachedStatus.isFullyReady {
             return cachedStatus
@@ -110,13 +114,13 @@ public actor RuntimeManager {
         let hw = HardwareProfiler.detectCurrentMac()
 
         let candidateWineRoots: [(url: URL, requireStamp: Bool, defaultMSync: Bool)] = [
-            // 1. Strata self-contained Wine 11 engine (must carry .strata-engine-v26 AND have bundled dylibs)
+            // 1. Strata CrossOver 26.3-patched Wine 11 engine (must carry .strata-engine-v26 + .strata-msync-capable + bundled dylibs)
             (StrataPaths.wineCXDirectory, true, false),
             // 2. Bundled directly inside Strata.app/Contents/Resources/Runtime/wine
             (Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/wine"), false, true),
             // 3. Installed Wine Crossover.app (if present)
             (URL(fileURLWithPath: "/Applications/Wine Crossover.app/Contents/Resources/wine"), false, true),
-            // 4. Legacy Strata Wine or system Wine (triggers automatic upgrade to self-contained Strata Wine 11)
+            // 4. Legacy Strata Wine or system Wine (triggers automatic upgrade to CrossOver-patched Strata Wine 11)
             (StrataPaths.wineDirectory, false, false),
             (URL(fileURLWithPath: "/Applications/Wine Devel.app/Contents/Resources/wine"), false, false),
             (URL(fileURLWithPath: "/Applications/Wine Stable.app/Contents/Resources/wine"), false, false),
@@ -137,7 +141,6 @@ public actor RuntimeManager {
             let wine64 = bin.appendingPathComponent("wine64")
             let server = bin.appendingPathComponent("wineserver")
 
-            // Prefer `bin/wine` (new WoW64 loader) over `bin/wine64`, falling back to `wine64`
             let pickedWine: URL?
             if fm.isExecutableFile(atPath: wine.path), fm.isExecutableFile(atPath: server.path) {
                 pickedWine = wine
@@ -148,14 +151,13 @@ public actor RuntimeManager {
             }
             guard let pickedWine else { continue }
 
-            // Check whether this candidate is a verified, self-contained v2.6+ Strata engine
+            // Require CrossOver-patched engine (.strata-msync-capable) so macOS 14/15 M1 Macs auto-upgrade off plain WineHQ
             let hasStamp = fm.fileExists(atPath: candidate.url.appendingPathComponent(Self.engineStampFile).path)
             let hasMSync = candidate.defaultMSync || fm.fileExists(atPath: candidate.url.appendingPathComponent(Self.msyncStampFile).path)
             let hasSelfContainedLibs = Self.hasBundledDylibs(in: candidate.url)
 
             if candidate.requireStamp {
-                // Skip broken Sikarugir v2.2–v2.5 installs (which had NO .dylib files and no v26 stamp)
-                guard hasStamp && hasSelfContainedLibs else { continue }
+                guard hasStamp && hasMSync && hasSelfContainedLibs else { continue }
             }
 
             // Execute `wine --version` to guarantee dyld & Rosetta can actually run this binary on this Mac
