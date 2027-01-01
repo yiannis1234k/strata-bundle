@@ -100,15 +100,21 @@ jobs:
           file Resources/Helpers/steamwebhelper_wrapper.exe
 
       - name: Import Apple Developer ID Certificate (when configured)
-        if: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
         run: |
+          if [ -z "${APPLE_CERT_P12_BASE64:-}" ]; then
+            echo "Skipping Developer ID import (APPLE_CERT_P12_BASE64 not set; using ad-hoc signing)."
+            exit 0
+          fi
           CERT_PATH="$RUNNER_TEMP/strata-dev-id.p12"
           KEYCHAIN_PATH="$RUNNER_TEMP/strata-signing.keychain-db"
-          echo -n "${{ secrets.APPLE_CERT_P12_BASE64 }}" | base64 --decode -o "$CERT_PATH"
+          echo -n "$APPLE_CERT_P12_BASE64" | base64 --decode -o "$CERT_PATH"
           security create-keychain -p "strata-temp" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "strata-temp" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -P "${{ secrets.APPLE_CERT_PASSWORD }}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple: -k "strata-temp" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
@@ -122,13 +128,20 @@ jobs:
           ls -lh dist/
 
       - name: Notarize & Staple DMG with Apple (when configured)
-        if: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
+          if [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ] || [ -z "${APPLE_APP_PASSWORD:-}" ]; then
+            echo "Skipping Apple Notarization (Apple secrets not configured yet)."
+            exit 0
+          fi
           DMG="dist/${{ steps.meta.outputs.dmg }}"
           xcrun notarytool submit "$DMG" \
-            --apple-id "${{ secrets.APPLE_ID }}" \
-            --team-id "${{ secrets.APPLE_TEAM_ID }}" \
-            --password "${{ secrets.APPLE_APP_PASSWORD }}" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
             --wait
           xcrun stapler staple "$DMG"
           xcrun stapler validate "$DMG"
