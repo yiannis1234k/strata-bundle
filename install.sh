@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Strata One-Step macOS Installer
-# Run from inside the strata-bundle folder (or after unzipping Strata-Bundle-v2.6.0.zip).
+# Run from inside the strata-bundle folder (or after unzipping Strata-Bundle-v2.7.0.zip).
 # Automatically installs Wine + DXMT + DXVK, compiles Strata.app, copies it to /Applications,
-# generates Strata-2.6.0-arm64.dmg, and opens Strata.
+# generates Strata-2.7.0-arm64.dmg, and opens Strata.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
@@ -23,7 +23,7 @@ chmod +x Scripts/*.sh "Build and Open Strata.command" "Open Strata Website.comma
 echo "[1/4] Setting up Wine + DXMT + DXVK runtime..."
 ./Scripts/bootstrap-runtime.sh
 
-echo "[2/4] Building Strata.app and Strata-2.6.0-arm64.dmg..."
+echo "[2/4] Building Strata.app and Strata-2.7.0-arm64.dmg..."
 ./Scripts/build-dmg.sh
 
 echo "[3/4] Installing Strata.app into /Applications..."
@@ -35,4 +35,4 @@ open /Applications/Strata.app
 
 echo ""
 echo "All done! Strata is now installed in your Applications folder."
-echo "DMG installer ready at: $ROOT_DIR/dist/Strata-2.6.0-arm64.dmg"
+echo "DMG installer ready at: $ROOT_DIR/dist/Strata-2.7.0-arm64.dmg"

@@ -219,6 +219,18 @@ public actor BottleManager {
                 env["GST_PLUGIN_PATH"] = gstDir.path
             }
 
+            // Critical for macOS 14/15 universal Wine 11.23: Khronos libvulkan.dylib needs explicit
+            // MoltenVK_icd.json path after relocation, otherwise Vulkan finds 0 GPUs and DXVK renders black!
+            let mvkICD = wineRoot.appendingPathComponent("share/vulkan/icd.d/MoltenVK_icd.json")
+            if fm.fileExists(atPath: mvkICD.path) {
+                env["VK_ICD_FILENAMES"] = mvkICD.path
+                env["VK_DRIVER_FILES"] = mvkICD.path
+                env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+            }
+
+            let wineLibDir = wineRoot.appendingPathComponent("lib").path
+            env["DYLD_FALLBACK_FRAMEWORK_PATH"] = wineLibDir
+
             if bottle.settings.graphicsBackend == .d3dMetalUserSupplied {
                 let d3dmExt = StrataPaths.userD3DMetalDirectory.appendingPathComponent("lib/external").path
                 libPaths.insert(d3dmExt, at: 0)
