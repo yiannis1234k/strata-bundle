@@ -182,3 +182,11 @@ jobs:
           else
             gh release create "$TAG" "$DMG" --title "$TITLE" --notes-file /tmp/release-notes.md
           fi
+
+          # Always delete the previous release(s) once the new release is live
+          for old_tag in $(gh release list --limit 20 --json tagName -q '.[].tagName'); do
+            if [ "$old_tag" != "$TAG" ]; then
+              echo "Deleting previous release: $old_tag"
+              gh release delete "$old_tag" --yes --cleanup-tag || true
+            fi
+          done
