@@ -346,11 +346,33 @@ public actor BottleManager {
         "H264HWAccel"=dword:00000000
         "DWriteEnable"=dword:00000001
 
-        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steam.exe\\DllOverrides]
-        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides]
-        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper_real.exe\\DllOverrides]
-        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicGamesLauncher.exe\\DllOverrides]
-        [-HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicWebHelper.exe\\DllOverrides]
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steam.exe\\DllOverrides]
+        "d3d11"="native,builtin"
+        "d3d10core"="native,builtin"
+        "dxgi"="builtin"
+        "d3d9"="builtin"
+        "d3d12"="builtin"
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\steamwebhelper.exe\\DllOverrides]
+        "d3d11"="native,builtin"
+        "d3d10core"="native,builtin"
+        "dxgi"="builtin"
+        "d3d9"="builtin"
+        "d3d12"="builtin"
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicGamesLauncher.exe\\DllOverrides]
+        "d3d11"="native,builtin"
+        "d3d10core"="native,builtin"
+        "dxgi"="builtin"
+        "d3d9"="builtin"
+        "d3d12"="builtin"
+
+        [HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\EpicWebHelper.exe\\DllOverrides]
+        "d3d11"="native,builtin"
+        "d3d10core"="native,builtin"
+        "dxgi"="builtin"
+        "d3d9"="builtin"
+        "d3d12"="builtin"
         """
 
         let tempRegURL = bottle.directoryURL.appendingPathComponent("strata-tuning.reg")
@@ -642,8 +664,8 @@ public actor BottleManager {
         if isSteam {
             let steamDir = exeURL.deletingLastPathComponent()
 
-            // One-time v2.6 migration: clear stale broken v1.5-v2.5 registry/caches/wrapper and switch to DXVK-macOS CEF
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v28")
+            // One-time v3.1 migration: apply per-app AppDefaults so Steam UI uses app-local DXVK while games launched inside Steam get full DXMT
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v31")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
@@ -658,7 +680,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v26".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v31".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Always ensure fast HTTP/1.1 download config + original webhelper + app-local DXVK-macOS before launch
@@ -683,10 +705,11 @@ public actor BottleManager {
                 args = [exeURL.path] + cleanFlags
             }
 
-            // Proven macOS Steam UI overrides:
-            // - d3d10core,d3d11=n,b loads app-local DXVK-macOS from bin/cef/cef.win64 (fixes black screen!)
-            // - d3d12,d3d9,dxgi=b keeps Wine's built-in DXGI so DXMT in system32 never collides with Steam's DXVK
-            env["WINEDLLOVERRIDES"] = "d3d12,d3d9,dxgi=b;winemenubuilder.exe=d;d3d10core,d3d11=n,b"
+            // CRITICAL: Do NOT put dxgi=b in WINEDLLOVERRIDES! WINEDLLOVERRIDES leaks to every game launched from
+            // inside Steam and breaks DXMT's d3d11.dll (causing "Failed to initialize graphics / DirectX 11").
+            // Instead, Steam's dxgi=b lives in Registry AppDefaults (steam.exe / steamwebhelper.exe), while games
+            // inherit the bottle's global DllOverrides (DXMT d3d11 + d3d10core + dxgi = native,builtin).
+            env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
             env["DXVK_ASYNC"] = "1"
             env["DXVK_STATE_CACHE"] = "1"
@@ -694,7 +717,7 @@ public actor BottleManager {
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else if isEpic {
             let epicBinDir = exeURL.deletingLastPathComponent()
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v28")
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v31")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
@@ -708,7 +731,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v26".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v31".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Deploy app-local DXVK-macOS right next to EpicGamesLauncher.exe & EpicWebHelper.exe (fixes Epic black window!)
@@ -726,7 +749,8 @@ public actor BottleManager {
                 args = [exeURL.path] + epicFlags
             }
 
-            env["WINEDLLOVERRIDES"] = "d3d12,d3d9,dxgi=b;winemenubuilder.exe=d;d3d10core,d3d11=n,b"
+            // Keep dxgi=b scoped to Epic's Registry AppDefaults so games launched from Epic get full DXMT DirectX 11
+            env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
             env["DXVK_ASYNC"] = "1"
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
