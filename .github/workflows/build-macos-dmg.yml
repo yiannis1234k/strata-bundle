@@ -63,22 +63,26 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           TITLE="${{ steps.meta.outputs.title }}"
-          DMG="dist/${{ steps.meta.outputs.dmg }}"
+          DMG_NAME="${{ steps.meta.outputs.dmg }}"
+          DMG="dist/${DMG_NAME}"
           SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
 
-          NOTES="### Strata ${TITLE}
+          cat > /tmp/release-notes.md <<EOF
+          ### Strata ${TITLE}
 
-Native Apple Silicon macOS build (\`arm64\`) — no Terminal or compiling required.
+          Native Apple Silicon macOS build (\`arm64\`) — no Terminal or compiling required.
 
-1. Download **${{ steps.meta.outputs.dmg }}** from **Assets** below.
-2. Double-click the DMG — it opens instantly with the Strata installer window.
-3. Drag **Strata.app** into **Applications** and open Strata.
+          1. Download **${DMG_NAME}** from **Assets** below.
+          2. Double-click the DMG — it opens instantly with the Strata installer window.
+          3. Drag **Strata.app** into **Applications** and open Strata.
 
-**SHA-256:** \`${SHA}\`"
+          **SHA-256:** \`${SHA}\`
+          EOF
+          sed -i '' 's/^          //' /tmp/release-notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+            gh release edit "$TAG" --title "$TITLE" --notes-file /tmp/release-notes.md
             gh release upload "$TAG" "$DMG" --clobber
           else
-            gh release create "$TAG" "$DMG" --title "$TITLE" --notes "$NOTES"
+            gh release create "$TAG" "$DMG" --title "$TITLE" --notes-file /tmp/release-notes.md
           fi
