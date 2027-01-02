@@ -24,6 +24,19 @@ struct LibraryView: View {
                     }
                     Spacer()
 
+                    Button {
+                        Task { await store.setPerformanceMode(!store.performanceModeEnabled) }
+                    } label: {
+                        Label(
+                            store.performanceModeEnabled ? "Performance Mode: ON" : "Performance Mode",
+                            systemImage: store.performanceModeEnabled ? "bolt.fill" : "bolt"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(store.performanceModeEnabled ? .green : .secondary)
+                    .controlSize(.large)
+                    .help("8GB Performance Mode: 1x scaling (4x fewer pixels), 60 FPS cap, MetalFX upscaling, and auto-frees idle containers before launch")
+
                     if store.hasSteamInstalled {
                         Button {
                             Task { await store.syncSteamGames() }

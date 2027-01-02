@@ -24,6 +24,46 @@ struct PerformanceView: View {
                     .buttonStyle(.borderedProminent)
                 }
 
+                // Dedicated 1-Click 8GB Performance Mode Card
+                HStack(spacing: 16) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill((store.performanceModeEnabled ? Color.green : Color(hex: "#3B82F6")).opacity(0.15))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: store.performanceModeEnabled ? "bolt.fill" : "bolt")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(store.performanceModeEnabled ? .green : Color(hex: "#3B82F6"))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("8GB Performance Mode")
+                                .font(.headline)
+                            Text(store.performanceModeEnabled ? "ACTIVE" : "OFF")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background((store.performanceModeEnabled ? Color.green : Color.secondary).opacity(0.16), in: Capsule())
+                                .foregroundStyle(store.performanceModeEnabled ? .green : .secondary)
+                        }
+                        Text("Built for 8GB Macs: renders at 1x scaling (4x fewer pixels), caps FPS at 60 to prevent heat/stutter, enables MetalFX upscaling for games, trims Steam helpers, and frees other idle containers before launch.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { store.performanceModeEnabled },
+                            set: { newValue in
+                                Task { await store.setPerformanceMode(newValue) }
+                            }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                }
+                .strataCard()
+
                 // Hardware & Memory Telemetry Cards
                 HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 10) {

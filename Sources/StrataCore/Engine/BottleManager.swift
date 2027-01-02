@@ -480,14 +480,14 @@ public actor BottleManager {
             return
         }
 
-        // For DXMT: ensure `winemetal.so` is present in `<wine>/lib/wine/x86_64-unix/` if not already bundled by the Wine engine
+        // For DXMT: always sync `winemetal.so` in `<wine>/lib/wine/x86_64-unix/` with DXMT v0.80 so its ABI matches d3d11.dll/winemetal.dll
         if bottle.settings.graphicsBackend == .dxmt,
            let wineRoot = runtime?.wineBinaryURL?.deletingLastPathComponent().deletingLastPathComponent() {
             let srcUnixSO = sourceRoot.appendingPathComponent("x86_64-unix/winemetal.so")
             let dstUnixDir = wineRoot.appendingPathComponent("lib/wine/x86_64-unix", isDirectory: true)
             let dstUnixSO = dstUnixDir.appendingPathComponent("winemetal.so")
-            if fm.fileExists(atPath: srcUnixSO.path), fm.fileExists(atPath: dstUnixDir.path), !fm.fileExists(atPath: dstUnixSO.path) {
-                try? fm.copyItem(at: srcUnixSO, to: dstUnixSO)
+            if fm.fileExists(atPath: srcUnixSO.path), fm.fileExists(atPath: dstUnixDir.path) {
+                try? Self.copyDLL(from: srcUnixSO, to: dstUnixSO, stripBuiltinMarker: false)
             }
         }
 
@@ -711,9 +711,10 @@ public actor BottleManager {
                 try? "v31".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
-            // Always ensure fast HTTP/1.1 download config + original webhelper + app-local DXVK-macOS before launch
+            // Always ensure fast HTTP/1.1 download config + original webhelper + synced DXMT/winemetal.so + app-local DXVK-macOS
             restoreOriginalSteamWebHelper(in: steamDir)
             ensureSteamDownloadConfig(in: steamDir)
+            try? deployGraphicsBackend(for: updatedBottle, runtime: status)
             deployAppLocalDXVK(into: [
                 steamDir.appendingPathComponent("bin/cef/cef.win64", isDirectory: true),
                 steamDir.appendingPathComponent("bin/cef/cef.win7x64", isDirectory: true),
@@ -770,6 +771,7 @@ public actor BottleManager {
             // Apply any pending Epic SelfUpdateStaging update cleanly so Epic stops looping "Restart to Update"
             applyStagedEpicSelfUpdate(in: updatedBottle)
             ensureEpicWritablePermissions(in: updatedBottle)
+            try? deployGraphicsBackend(for: updatedBottle, runtime: status)
 
             // Deploy app-local DXVK-macOS right next to EpicGamesLauncher.exe & EpicWebHelper.exe (fixes Epic black window!)
             let isWin32 = epicBinDir.lastPathComponent.lowercased() == "win32"

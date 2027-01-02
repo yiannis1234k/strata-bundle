@@ -100,6 +100,9 @@ final class AppStore {
     var launchAtLogin: Bool = false {
         didSet { UserDefaults.standard.set(launchAtLogin, forKey: "com.strata.launchAtLogin") }
     }
+    var performanceModeEnabled: Bool = false {
+        didSet { UserDefaults.standard.set(performanceModeEnabled, forKey: "com.strata.performanceModeEnabled") }
+    }
     var runningAppIDs: Set<UUID> = []
     var runningAppPIDs: [UUID: Int32] = [:]
 
@@ -152,6 +155,11 @@ final class AppStore {
         }
         if UserDefaults.standard.object(forKey: "com.strata.launchAtLogin") != nil {
             self.launchAtLogin = UserDefaults.standard.bool(forKey: "com.strata.launchAtLogin")
+        }
+        if UserDefaults.standard.object(forKey: "com.strata.performanceModeEnabled") != nil {
+            self.performanceModeEnabled = UserDefaults.standard.bool(forKey: "com.strata.performanceModeEnabled")
+        } else {
+            self.performanceModeEnabled = self.hardware.tier == .compact8GB
         }
 
         if let data = UserDefaults.standard.data(forKey: Self.sessionDefaultsKey),
@@ -377,6 +385,14 @@ final class AppStore {
         consoleLog = ""
         do {
             var settings = BottleSettings.recommended(for: preset, hardware: hardware)
+            if performanceModeEnabled {
+                settings.lowMemoryMode = true
+                settings.performanceProfile = .cool8GB
+                settings.steamLeanMode = preset == .gaming
+                if preset != .productivity {
+                    settings.retinaMode = false
+                }
+            }
             if defaultMetalHUD {
                 settings.metalHUD = true
             }
@@ -578,6 +594,31 @@ final class AppStore {
         }.first?.path
     }
 
+    // MARK: - 8GB Performance Mode
+
+    /// Toggles global 8GB Performance Mode across all containers (1x non-Retina scaling, 60 FPS cap,
+    /// MetalFX upscaling for games, Steam Lean Mode, and freeing other idle containers before launch).
+    func setPerformanceMode(_ enabled: Bool) async {
+        performanceModeEnabled = enabled
+        for var bottle in bottles {
+            bottle.settings.lowMemoryMode = enabled
+            bottle.settings.performanceProfile = enabled ? .cool8GB : .balanced
+            if bottle.preset == .gaming || bottle.preset == .custom {
+                bottle.settings.steamLeanMode = enabled
+                if enabled {
+                    bottle.settings.retinaMode = false
+                }
+            }
+            try? await bottleManager.save(bottle)
+        }
+        await refreshAll()
+        if enabled {
+            statusBanner = "Performance Mode ON (8GB Optimized) — 60 FPS cap, MetalFX upscaling, 1x scaling & auto RAM boost."
+        } else {
+            statusBanner = "Performance Mode OFF — switched back to Balanced quality."
+        }
+    }
+
     // MARK: - App Launch, Steam Sync, Favorites, Dock Shortcuts & RAM Reclaim
 
     func launch(_ entry: InstalledAppEntry) async {
@@ -585,6 +626,17 @@ final class AppStore {
         if runtimeStatus?.isFullyReady != true {
             await setupRuntimeEngine()
             guard runtimeStatus?.isCoreReady == true else { return }
+        }
+
+        // In 8GB Performance Mode, stop OTHER idle containers first so macOS Unified Memory stays free for the game
+        if performanceModeEnabled {
+            for other in bottles where other.id != entry.bottle.id {
+                let hasRunning = other.pinnedApps.contains { runningAppIDs.contains($0.id) }
+                if !hasRunning {
+                    try? await bottleManager.reclaimMemory(for: other)
+                }
+            }
+            memory = HardwareProfiler.currentMemoryTelemetry()
         }
 
         let desktopSize: String
@@ -601,7 +653,6 @@ final class AppStore {
         let appName = entry.app.name
         let bottle = entry.bottle
         let lowerExe = entry.app.relativeExecutablePath.lowercased()
-        let isLauncher = lowerExe.hasSuffix("steam.exe") || lowerExe.hasSuffix("epicgameslauncher.exe")
 
         do {
             let result = try await bottleManager.launchApp(
@@ -618,13 +669,11 @@ final class AppStore {
                         let elapsed = Date().timeIntervalSince(launchStartedAt)
                         if exitCode != 0 && elapsed < 3.0 {
                             self.errorMessage = "\(appName) exited immediately (code \(exitCode)). Open Performance → Launch Logs to see why, or click Fix Black Screen on its container."
-                        } else if self.autoReclaimOnQuit && bottle.settings.autoReclaimRAM && !isLauncher {
-                            let stillRunningInBottle = bottle.pinnedApps.contains { self.runningAppIDs.contains($0.id) }
-                            if !stillRunningInBottle {
-                                try? await self.bottleManager.reclaimMemory(for: bottle)
-                                self.memory = HardwareProfiler.currentMemoryTelemetry()
-                            }
                         }
+                        // Never run `wineserver -k` automatically in onExit: many Windows games spawn a child game
+                        // process and exit their initial bootstrapper after 5–10s. Wine's wineserver exits on its own
+                        // once all child Windows processes finish, or when the user clicks Quit / Reclaim Idle RAM.
+                        self.memory = HardwareProfiler.currentMemoryTelemetry()
                     }
                 }
             )
@@ -634,14 +683,15 @@ final class AppStore {
             if result.resolvedBottle != bottle {
                 await refreshAll()
             }
+            let perfTag = performanceModeEnabled ? " · Performance Mode" : ""
             if lowerExe.hasSuffix("steam.exe") {
-                statusBanner = "Launched Steam (DXVK-macOS UI + Fast Downloads). First launch may take 1–2 min to update."
+                statusBanner = "Launched Steam (DXVK-macOS UI + Fast Downloads\(perfTag))."
             } else if lowerExe.hasSuffix("epicgameslauncher.exe") {
-                statusBanner = "Launched Epic Games Launcher (DXVK-macOS UI)."
+                statusBanner = "Launched Epic Games Launcher (DXVK-macOS UI\(perfTag))."
             } else if entry.app.steamAppID != nil {
-                statusBanner = "Launched \(appName) directly with \(bottle.settings.graphicsBackend.displayName)."
+                statusBanner = "Launched \(appName) directly with \(bottle.settings.graphicsBackend.displayName)\(perfTag)."
             } else {
-                statusBanner = "Launched \(appName)."
+                statusBanner = "Launched \(appName)\(perfTag)."
             }
         } catch {
             errorMessage = error.localizedDescription

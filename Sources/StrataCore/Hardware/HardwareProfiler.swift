@@ -107,7 +107,6 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             "STAGING_SHARED_MEMORY": "1",
             "ROSETTA_ADVERTISE_AVX": "1",
             "WINE_LARGE_ADDRESS_AWARE": "1",
-            "WINE_DISABLE_KERNEL_WRITEWATCH": "1",
             "SSL_CERT_FILE": "/etc/ssl/cert.pem",
             "CURL_CA_BUNDLE": "/etc/ssl/cert.pem",
             "MTL_SHADER_VALIDATION": "0",
@@ -134,23 +133,28 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             env["WINEESYNC"] = "0"
         }
 
+        let usePerfMode = lowMemoryMode || performanceProfile == .cool8GB
+        if usePerfMode {
+            env["DXVK_FRAME_RATE"] = "60"
+            env["MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS"] = "0"
+        }
+
         switch backend {
         case .dxmt:
-            // Only activate MetalFX spatial upscaling for actual games on 8GB/Cool Macs — NEVER for launchers/2D UIs
-            let useCool = lowMemoryMode || performanceProfile == .cool8GB
-            if enableGameMetalFX && useCool {
+            // Only activate MetalFX spatial upscaling for actual games in 8GB Performance Mode — NEVER for launchers/2D UIs
+            if enableGameMetalFX && usePerfMode {
                 env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
                 env["DXMT_CONFIG"] = "d3d11.metalSpatialUpscaleFactor=1.5;d3d11.preferredMaxFrameRate=60"
             } else {
                 env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
-                if useCool {
+                if usePerfMode {
                     env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
                 }
             }
         case .dxvk:
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         case .d3dMetalUserSupplied:
-            env["D3DM_ENABLE_METALFX"] = (enableGameMetalFX && (lowMemoryMode || performanceProfile == .cool8GB)) ? "1" : "0"
+            env["D3DM_ENABLE_METALFX"] = (enableGameMetalFX && usePerfMode) ? "1" : "0"
         case .wineD3D:
             env["WINE_D3D_CONFIG"] = "renderer=gl"
             env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=b;winemenubuilder.exe=d"
