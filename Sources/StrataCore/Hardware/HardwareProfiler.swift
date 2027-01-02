@@ -102,7 +102,7 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             "LANG": "en_US.UTF-8",
             "LC_ALL": "en_US.UTF-8",
             "WINEARCH": "win64",
-            "WINEDEBUG": "-all",
+            "WINEDEBUG": "err+all,fixme-all",
             "WINE_DISABLE_FAST_SYNC": "0",
             "STAGING_SHARED_MEMORY": "1",
             "ROSETTA_ADVERTISE_AVX": "1",
@@ -116,9 +116,9 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             "DXVK_ASYNC": "1",
             "DXVK_STATE_CACHE": "1",
             "DXVK_STATE_CACHE_PATH": StrataPaths.shaderCacheDirectory.path,
-            "DXMT_LOG_LEVEL": "none",
+            "DXMT_LOG_LEVEL": "error",
             "DXMT_SHADER_CACHE_PATH": StrataPaths.shaderCacheDirectory.path,
-            "WINEDLLOVERRIDES": "winemenubuilder.exe=d"
+            "WINEDLLOVERRIDES": "winemenubuilder.exe,gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx=d"
         ]
 
         switch syncMode {
@@ -141,20 +141,16 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
 
         switch backend {
         case .dxmt:
-            // Only activate MetalFX spatial upscaling for actual games in 8GB Performance Mode — NEVER for launchers/2D UIs
-            if enableGameMetalFX && usePerfMode {
-                env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "1"
-                env["DXMT_CONFIG"] = "d3d11.metalSpatialUpscaleFactor=1.5;d3d11.preferredMaxFrameRate=60"
-            } else {
-                env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
-                if usePerfMode {
-                    env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
-                }
+            // Keep DXMT_METALFX_SPATIAL_SWAPCHAIN off by default: experimental swapchain scaling crashes Unity/Unreal
+            // games on scene transitions. 8GB Performance Mode instead uses 1x scaling + 60 FPS cap + idle RAM freeing.
+            env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
+            if usePerfMode {
+                env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
             }
         case .dxvk:
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
         case .d3dMetalUserSupplied:
-            env["D3DM_ENABLE_METALFX"] = (enableGameMetalFX && usePerfMode) ? "1" : "0"
+            env["D3DM_ENABLE_METALFX"] = "0"
         case .wineD3D:
             env["WINE_D3D_CONFIG"] = "renderer=gl"
             env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=b;winemenubuilder.exe=d"

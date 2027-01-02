@@ -289,24 +289,38 @@ public actor BottleManager {
             "d3d11"="native,builtin"
             "d3d10core"="native,builtin"
             "dxgi"="native,builtin"
+            "d3d12"=""
+            "nvapi64"=""
+            "nvngx"=""
+            "gameoverlayrenderer64"=""
+            "gameoverlayrenderer"=""
             """
         case .dxvk:
             globalDllOverrides = """
             "d3d10core"="native,builtin"
             "d3d11"="native,builtin"
             "dxgi"="builtin"
+            "d3d12"=""
+            "nvapi64"=""
+            "nvngx"=""
+            "gameoverlayrenderer64"=""
+            "gameoverlayrenderer"=""
             """
         case .d3dMetalUserSupplied:
             globalDllOverrides = """
             "d3d11"="native,builtin"
             "d3d12"="native,builtin"
             "dxgi"="native,builtin"
+            "gameoverlayrenderer64"=""
+            "gameoverlayrenderer"=""
             """
         case .wineD3D:
             globalDllOverrides = """
             "d3d11"="builtin"
             "d3d10core"="builtin"
             "dxgi"="builtin"
+            "gameoverlayrenderer64"=""
+            "gameoverlayrenderer"=""
             """
         }
 
@@ -480,14 +494,21 @@ public actor BottleManager {
             return
         }
 
-        // For DXMT: always sync `winemetal.so` in `<wine>/lib/wine/x86_64-unix/` with DXMT v0.80 so its ABI matches d3d11.dll/winemetal.dll
+        // For DXMT: always sync `winemetal.so` AND `winemetal.dll` into `<wine>/lib/wine/` so the Wine builtin
+        // unix-call bridge matches DXMT v0.80's `d3d11.dll` / `dxgi.dll` (prevents 10–20s D3D11 crashes!).
         if bottle.settings.graphicsBackend == .dxmt,
            let wineRoot = runtime?.wineBinaryURL?.deletingLastPathComponent().deletingLastPathComponent() {
-            let srcUnixSO = sourceRoot.appendingPathComponent("x86_64-unix/winemetal.so")
-            let dstUnixDir = wineRoot.appendingPathComponent("lib/wine/x86_64-unix", isDirectory: true)
-            let dstUnixSO = dstUnixDir.appendingPathComponent("winemetal.so")
-            if fm.fileExists(atPath: srcUnixSO.path), fm.fileExists(atPath: dstUnixDir.path) {
-                try? Self.copyDLL(from: srcUnixSO, to: dstUnixSO, stripBuiltinMarker: false)
+            let winePairs: [(String, String)] = [
+                ("x86_64-unix/winemetal.so", "lib/wine/x86_64-unix/winemetal.so"),
+                ("x86_64-windows/winemetal.dll", "lib/wine/x86_64-windows/winemetal.dll"),
+                ("i386-windows/winemetal.dll", "lib/wine/i386-windows/winemetal.dll")
+            ]
+            for (srcRel, dstRel) in winePairs {
+                let srcFile = sourceRoot.appendingPathComponent(srcRel)
+                let dstFile = wineRoot.appendingPathComponent(dstRel)
+                if fm.fileExists(atPath: srcFile.path), fm.fileExists(atPath: dstFile.deletingLastPathComponent().path) {
+                    try? Self.copyDLL(from: srcFile, to: dstFile, stripBuiltinMarker: false)
+                }
             }
         }
 
@@ -503,14 +524,29 @@ public actor BottleManager {
             (x32Candidate, syswow64)
         ]
 
+        // Never deploy NVIDIA-spoof DLLs (nvapi64.dll / nvngx.dll) into system32 for DXMT — they cause Unity/Unreal games to crash probing DLSS/NVAPI
+        let skipNVAPI: Set<String> = ["nvapi64.dll", "nvngx.dll"]
+
         for (srcDir, dstDir) in mappings {
             guard fm.fileExists(atPath: srcDir.path), fm.fileExists(atPath: dstDir.path) else { continue }
+            if bottle.settings.graphicsBackend == .dxmt {
+                for stale in skipNVAPI {
+                    let stalePath = dstDir.appendingPathComponent(stale)
+                    if fm.fileExists(atPath: stalePath.path) {
+                        try? fm.removeItem(at: stalePath)
+                    }
+                }
+            }
             let dlls = try fm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension.lowercased() == "dll" }
             for dll in dlls {
+                let lowerName = dll.lastPathComponent.lowercased()
+                if bottle.settings.graphicsBackend == .dxmt && skipNVAPI.contains(lowerName) {
+                    continue
+                }
                 let target = dstDir.appendingPathComponent(dll.lastPathComponent)
                 // Keep winemetal.dll's Wine builtin marker intact; strip marker on D3D/DXGI DLLs so `n,b` loads them natively
-                let isWinemetal = dll.lastPathComponent.lowercased() == "winemetal.dll"
+                let isWinemetal = lowerName == "winemetal.dll"
                 try Self.copyDLL(from: dll, to: target, stripBuiltinMarker: !isWinemetal)
             }
         }
@@ -692,8 +728,8 @@ public actor BottleManager {
         if isSteam {
             let steamDir = exeURL.deletingLastPathComponent()
 
-            // One-time v3.1 migration: apply per-app AppDefaults so Steam UI uses app-local DXVK while games launched inside Steam get full DXMT
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v31")
+            // One-time v3.4 migration: apply per-app AppDefaults + disable Steam Overlay/NVAPI/D3D12 under DXMT
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v34")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
@@ -708,7 +744,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v31".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v34".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Always ensure fast HTTP/1.1 download config + original webhelper + synced DXMT/winemetal.so + app-local DXVK-macOS
@@ -736,9 +772,8 @@ public actor BottleManager {
 
             // CRITICAL: Do NOT put dxgi=b in WINEDLLOVERRIDES! WINEDLLOVERRIDES leaks to every game launched from
             // inside Steam and breaks DXMT's d3d11.dll (causing "Failed to initialize graphics / DirectX 11").
-            // Instead, Steam's dxgi=b lives in Registry AppDefaults (steam.exe / steamwebhelper.exe), while games
-            // inherit the bottle's global DllOverrides (DXMT d3d11 + d3d10core + dxgi = native,builtin).
-            env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
+            // Instead, Steam's dxgi=b lives in Registry AppDefaults, while games inherit DXMT + disabled Steam Overlay/NVAPI.
+            env["WINEDLLOVERRIDES"] = "winemenubuilder.exe,gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx=d"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
             env["DXVK_ASYNC"] = "1"
             env["DXVK_STATE_CACHE"] = "1"
@@ -746,7 +781,7 @@ public actor BottleManager {
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else if isEpic {
             let epicBinDir = exeURL.deletingLastPathComponent()
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v32")
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v34")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if updatedBottle.settings.syncMode != .none {
                     updatedBottle.settings.syncMode = .none
@@ -765,7 +800,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v32".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v34".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Apply any pending Epic SelfUpdateStaging update cleanly so Epic stops looping "Restart to Update"
@@ -791,7 +826,7 @@ public actor BottleManager {
             }
 
             // Keep dxgi=b scoped to Epic's Registry AppDefaults so games launched from Epic get full DXMT DirectX 11
-            env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d"
+            env["WINEDLLOVERRIDES"] = "winemenubuilder.exe,nvapi64,nvngx=d"
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
             env["DXVK_ASYNC"] = "1"
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
@@ -831,13 +866,13 @@ public actor BottleManager {
 
                 switch updatedBottle.settings.graphicsBackend {
                 case .dxmt:
-                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;d3d12,d3d9=b;winemenubuilder.exe=d"
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;d3d9=b;d3d12,gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx,winemenubuilder.exe=d"
                 case .dxvk:
-                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core=n,b;d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core=n,b;d3d9,dxgi=b;d3d12,gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx,winemenubuilder.exe=d"
                 case .d3dMetalUserSupplied:
-                    env["WINEDLLOVERRIDES"] = "d3d11,d3d12,dxgi=n,b;d3d9,d3d10core=b;winemenubuilder.exe=d"
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d12,dxgi=n,b;d3d9,d3d10core=b;gameoverlayrenderer64,gameoverlayrenderer,winemenubuilder.exe=d"
                 case .wineD3D:
-                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,d3d12,d3d9,dxgi=b;gameoverlayrenderer64,gameoverlayrenderer,winemenubuilder.exe=d"
                 }
             }
         }
