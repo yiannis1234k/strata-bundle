@@ -461,8 +461,8 @@ public actor BottleManager {
     private nonisolated static func resolveDXMTRoot() -> URL? {
         let fm = FileManager.default
         let candidates = [
-            StrataPaths.dxmtDirectory,
-            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt")
+            Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/dxmt"),
+            StrataPaths.dxmtDirectory
         ]
         return candidates.first { fm.fileExists(atPath: $0.path) && RuntimeManager.containsDLL("d3d11.dll", in: $0) }
     }
@@ -728,8 +728,8 @@ public actor BottleManager {
         if isSteam {
             let steamDir = exeURL.deletingLastPathComponent()
 
-            // One-time v3.4 migration: apply per-app AppDefaults + disable Steam Overlay/NVAPI/D3D12 under DXMT
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v34")
+            // One-time v3.5 migration: sync DXMT v0.81 + disable Steam Overlay/NVAPI/D3D12 under DXMT
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v35")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
@@ -744,7 +744,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v34".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v35".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Always ensure fast HTTP/1.1 download config + original webhelper + synced DXMT/winemetal.so + app-local DXVK-macOS
@@ -781,7 +781,7 @@ public actor BottleManager {
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else if isEpic {
             let epicBinDir = exeURL.deletingLastPathComponent()
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v34")
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v35")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if updatedBottle.settings.syncMode != .none {
                     updatedBottle.settings.syncMode = .none
@@ -800,7 +800,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v34".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v35".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Apply any pending Epic SelfUpdateStaging update cleanly so Epic stops looping "Restart to Update"
@@ -857,7 +857,15 @@ public actor BottleManager {
                 args = [exeURL.path] + appArgs
             } else {
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                args = [exeURL.path] + app.arguments
+                var gameArgs = app.arguments
+                // Auto-detect Unity 6 / Unity games (UnityPlayer.dll next to .exe) and force DirectX 11
+                let unityPlayer = exeURL.deletingLastPathComponent().appendingPathComponent("UnityPlayer.dll")
+                if FileManager.default.fileExists(atPath: unityPlayer.path) && updatedBottle.settings.graphicsBackend != .d3dMetalUserSupplied {
+                    if !gameArgs.contains(where: { $0.caseInsensitiveCompare("-force-d3d11") == .orderedSame }) {
+                        gameArgs.append("-force-d3d11")
+                    }
+                }
+                args = [exeURL.path] + gameArgs
 
                 if let appID = app.steamAppID {
                     env["SteamAppId"] = "\(appID)"
@@ -1346,5 +1354,57 @@ public actor BottleManager {
             }
         }
         return found
+    }
+
+    /// Collects the tail of the most recent Unity `Player.log` inside this bottle and the newest Strata launch log
+    /// so users can diagnose or share exact crash details in 1 click.
+    public func collectLatestCrashReport(for bottle: Bottle) -> String {
+        let fm = FileManager.default
+        var sections: [String] = []
+        sections.append("=== Strata Diagnostics (\(bottle.name) · \(bottle.settings.graphicsBackend.displayName) · \(bottle.settings.performanceProfile.displayName)) ===")
+
+        // 1. Find newest Unity Player.log under drive_c/users/*/AppData/LocalLow/*/*/Player.log
+        let usersDir = bottle.driveCURL.appendingPathComponent("users", isDirectory: true)
+        var newestPlayerLog: (url: URL, date: Date)?
+        if let enumerator = fm.enumerator(
+            at: usersDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let url as URL in enumerator {
+                if url.lastPathComponent.caseInsensitiveCompare("Player.log") == .orderedSame {
+                    let mod = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    if newestPlayerLog == nil || mod > newestPlayerLog!.date {
+                        newestPlayerLog = (url, mod)
+                    }
+                }
+            }
+        }
+
+        if let playerLog = newestPlayerLog?.url,
+           let content = try? String(contentsOf: playerLog, encoding: .utf8) {
+            let lines = content.components(separatedBy: .newlines).suffix(55).joined(separator: "\n")
+            sections.append("--- Unity Player.log (\(playerLog.deletingLastPathComponent().lastPathComponent)) ---\n\(lines)")
+        }
+
+        // 2. Append newest Strata launch log
+        if let logs = try? fm.contentsOfDirectory(
+            at: StrataPaths.logsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            let sorted = logs.filter { $0.pathExtension == "log" }.sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return da > db
+            }
+            if let latestLog = sorted.first,
+               let content = try? String(contentsOf: latestLog, encoding: .utf8) {
+                let lines = content.components(separatedBy: .newlines).suffix(45).joined(separator: "\n")
+                sections.append("--- Wine Log (\(latestLog.lastPathComponent)) ---\n\(lines)")
+            }
+        }
+
+        return sections.joined(separator: "\n\n")
     }
 }

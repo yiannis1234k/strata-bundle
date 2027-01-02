@@ -134,9 +134,11 @@ public enum BottlePreset: String, Codable, CaseIterable, Identifiable, Sendable 
 
 /// Thermal & memory tuning profile for M-Series Macs (especially fanless / 8GB models).
 public enum PerformanceProfile: String, Codable, CaseIterable, Identifiable, Sendable {
-    /// Tuned for 8GB M-Series & MacBook Air: 60 FPS cap, MetalFX upscaling (1.5x) for games, shader caching, aggressive RAM reclaim.
+    /// Maximum optimization for 8GB MacBook Air / older M1 Macs: 45 FPS cap, 1x scaling, minimal GPU buffer spikes, RAM Guard.
+    case ultra8GB
+    /// Tuned for 8GB M-Series & MacBook Air: 60 FPS cap, 1x scaling, shader caching, aggressive RAM reclaim.
     case cool8GB
-    /// Balanced smoothness & visuals for 16GB+ M-Series Macs (no forced upscale, full shader caching).
+    /// Balanced smoothness & visuals for 16GB+ M-Series Macs (full shader caching).
     case balanced
     /// Uncapped FPS & native resolution for plugged-in Pro/Max/Ultra Macs.
     case maxFPS
@@ -145,15 +147,17 @@ public enum PerformanceProfile: String, Codable, CaseIterable, Identifiable, Sen
 
     public var displayName: String {
         switch self {
-        case .cool8GB: return "8GB Smooth & Cool (MacBook Air / 8GB)"
-        case .balanced: return "Balanced (Recommended 16GB+)"
+        case .ultra8GB: return "Ultra-Light 8GB Boost (45 FPS / Max RAM)"
+        case .cool8GB: return "8GB Smooth & Cool (60 FPS)"
+        case .balanced: return "Balanced (16GB+)"
         case .maxFPS: return "Max FPS (Uncapped)"
         }
     }
 
     public var summary: String {
         switch self {
-        case .cool8GB: return "Caps games at 60 FPS, enables MetalFX upscaling (1.5x) for games, and caches Metal shaders to stop stutter on 8GB Macs."
+        case .ultra8GB: return "Maximum headroom for 8GB & fanless Macs: 1x scaling (4x fewer pixels), 45 FPS cap to eliminate heat/stutter, lean Steam, and minimal VRAM buffers."
+        case .cool8GB: return "Caps games at 60 FPS with 1x scaling and persistent Metal shader cache to keep 8GB Macs smooth."
         case .balanced: return "Full native resolution with persistent Metal shader cache and balanced memory usage."
         case .maxFPS: return "Uncapped frame rate and maximum GPU throughput for plugged-in M-Series Pro/Max Macs."
         }

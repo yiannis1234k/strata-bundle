@@ -24,45 +24,116 @@ struct PerformanceView: View {
                     .buttonStyle(.borderedProminent)
                 }
 
-                // Dedicated 1-Click 8GB Performance Mode Card
-                HStack(spacing: 16) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill((store.performanceModeEnabled ? Color.green : Color(hex: "#3B82F6")).opacity(0.15))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: store.performanceModeEnabled ? "bolt.fill" : "bolt")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(store.performanceModeEnabled ? .green : Color(hex: "#3B82F6"))
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            Text("8GB Performance Mode")
-                                .font(.headline)
-                            Text(store.performanceModeEnabled ? "ACTIVE" : "OFF")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background((store.performanceModeEnabled ? Color.green : Color.secondary).opacity(0.16), in: Capsule())
-                                .foregroundStyle(store.performanceModeEnabled ? .green : .secondary)
+                // Strata Turbo Performance Mode & Live FPS HUD Card
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill((store.performanceModeEnabled ? Color.green : Color(hex: "#3B82F6")).opacity(0.15))
+                                .frame(width: 44, height: 44)
+                            Image(systemName: store.performanceModeEnabled ? "bolt.fill" : "bolt")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(store.performanceModeEnabled ? .green : Color(hex: "#3B82F6"))
                         }
-                        Text("Built for 8GB Macs: renders at 1x scaling (4x fewer pixels), caps FPS at 60 to prevent heat/stutter, enables MetalFX upscaling for games, trims Steam helpers, and frees other idle containers before launch.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text("Strata Turbo Optimization")
+                                    .font(.headline)
+                                Text(store.performanceModeEnabled ? "8GB BOOST ON" : "BALANCED")
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background((store.performanceModeEnabled ? Color.green : Color.secondary).opacity(0.16), in: Capsule())
+                                    .foregroundStyle(store.performanceModeEnabled ? .green : .secondary)
+                            }
+                            Text(store.activePerformanceProfile.summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            Task { await store.toggleGlobalMetalHUD() }
+                        } label: {
+                            Label(
+                                store.defaultMetalHUD ? "FPS HUD: ON" : "FPS HUD",
+                                systemImage: "speedometer"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(store.defaultMetalHUD ? .green : .secondary)
+                        .controlSize(.small)
                     }
-                    Spacer()
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { store.performanceModeEnabled },
-                            set: { newValue in
-                                Task { await store.setPerformanceMode(newValue) }
+
+                    Picker(
+                        "Performance Preset",
+                        selection: Binding(
+                            get: { store.activePerformanceProfile },
+                            set: { newProfile in
+                                Task { await store.setGlobalPerformanceProfile(newProfile) }
                             }
                         )
-                    )
-                    .toggleStyle(.switch)
-                    .labelsHidden()
+                    ) {
+                        Text("Ultra-Light 8GB (45 FPS)").tag(PerformanceProfile.ultra8GB)
+                        Text("8GB Smooth (60 FPS)").tag(PerformanceProfile.cool8GB)
+                        Text("Balanced").tag(PerformanceProfile.balanced)
+                        Text("Max FPS").tag(PerformanceProfile.maxFPS)
+                    }
+                    .pickerStyle(.segmented)
                 }
                 .strataCard()
+
+                // Game Boost RAM Guard — Free Memory from Heavy Background Mac Apps in 1 Click
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("Game Boost RAM Guard", systemImage: "flame.fill")
+                            .font(.headline)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Scan Apps") {
+                            store.refreshHeavyMacApps()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        if !store.heavyMacApps.isEmpty {
+                            let totalMB = store.heavyMacApps.reduce(0) { $0 + $1.memoryMB }
+                            Button("Free All (~\(totalMB) MB)") {
+                                store.quitAllHeavyMacApps()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    if store.heavyMacApps.isEmpty {
+                        Text("No heavy background Mac apps detected — your Unified Memory is clear for gaming.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Closing browsers, Discord, or other heavy apps frees Unified Memory so Unity & 3D games don't crash on 8GB Macs.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(store.heavyMacApps.prefix(5)) { app in
+                            HStack {
+                                Text(app.name)
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                                Text("\(app.memoryMB) MB")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Button("Quit") {
+                                    store.quitHeavyMacApp(app)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                    }
+                }
+                .strataCard()
+                .onAppear {
+                    store.refreshHeavyMacApps()
+                }
 
                 // Hardware & Memory Telemetry Cards
                 HStack(spacing: 16) {
@@ -106,8 +177,8 @@ struct PerformanceView: View {
 
                         Text(
                             store.hardware.tier == .compact8GB
-                                ? "Optimized for 8GB M-Series Macs: Steam Lean Mode and auto RAM reclaim keep your Mac smooth without swap lag."
-                                : "Your \(store.hardware.totalMemoryGB)GB M-Series Mac has generous headroom for Steam + DXMT and business containers simultaneously."
+                                ? "Optimized for 8GB M-Series Macs: Steam Lean Mode, 1x scaling, and RAM Guard keep games smooth."
+                                : "Your \(store.hardware.totalMemoryGB)GB M-Series Mac has generous headroom for Steam + DXMT v0.81 and business containers simultaneously."
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -130,6 +201,12 @@ struct PerformanceView: View {
                             .controlSize(.small)
                             .disabled(store.activeTask != nil)
                         }
+                        Button("Copy Crash Log") {
+                            Task { await store.copyLatestCrashReport() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Copies the latest Unity Player.log and Wine launch log to your clipboard")
                         Button("Open Launch Logs") {
                             store.openLaunchLogs()
                         }
@@ -169,8 +246,8 @@ struct PerformanceView: View {
                     Divider()
 
                     RuntimeRow(
-                        name: "DXMT (DirectX 11 → Metal Native)",
-                        detail: store.runtimeStatus?.isDXMTInstalled == true ? "Active — lowest memory overhead for M-Series Macs (even 8GB RAM)" : "Installed automatically with Strata Engine",
+                        name: "DXMT v0.81 (DirectX 10/11 → Metal Native)",
+                        detail: store.runtimeStatus?.isDXMTInstalled == true ? "Active — 400+ fixes for Unity 6, shaders & lowest RAM overhead on 8GB Macs" : "Installed automatically with Strata Engine",
                         isReady: store.runtimeStatus?.isDXMTInstalled == true,
                         actionTitle: nil,
                         action: {}

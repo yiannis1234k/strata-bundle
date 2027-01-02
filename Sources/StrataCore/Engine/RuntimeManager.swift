@@ -46,7 +46,7 @@ public struct RuntimeStatus: Equatable, Sendable {
         var list: [String] = []
         if !isRosettaReady { list.append("Rosetta 2") }
         if wineBinaryURL == nil || !isCrossOverEngine { list.append("Strata Self-Contained Wine 11 Engine") }
-        if !isDXMTInstalled { list.append("DXMT 0.80 Metal Layer") }
+        if !isDXMTInstalled { list.append("DXMT 0.81 Metal Layer") }
         if !isDXVKInstalled { list.append("DXVK-macOS 1.10.3 (Steam/Epic UI)") }
         return list
     }
@@ -87,15 +87,15 @@ public actor RuntimeManager {
     public static let wineCX14FrameworksURL = URL(string: "https://github.com/gauthierpiarrette/highball-engine/releases/download/inputs-sikarugir-v1.0/Template-1.0.11.tar.xz")!
     /// Fallback universal Wine 11.23 (macOS 10.15+).
     public static let wineDevel11URL = URL(string: "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz")!
-    /// MIT-licensed DXMT v0.80 (Direct3D 10/11 -> Metal).
-    public static let dxmtURL = URL(string: "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz")!
+    /// DXMT v0.81 (Direct3D 10/11 -> Metal, 400+ fixes including Unity 6 & memory optimizations).
+    public static let dxmtURL = URL(string: "https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz")!
     /// MoltenVK-compatible DXVK-macOS 1.10.3-async (essential for Steam & Epic CEF UI rendering on macOS!).
     public static let dxvkMacOSURL = URL(string: "https://github.com/Gcenx/DXVK-macOS/releases/download/v1.10.3-20230507-repack/dxvk-macOS-async-v1.10.3-20230507-repack.tar.gz")!
 
     private static let engineStampFile = ".strata-engine-v26"
     private static let msyncStampFile = ".strata-msync-capable"
     private static let dxvkStampFile = ".strata-dxvk-macos-v1"
-    private static let dxmtStampFile = ".strata-dxmt-v080"
+    private static let dxmtStampFile = ".strata-dxmt-v081"
 
     private let runner: ProcessRunner
     private var cachedStatus: RuntimeStatus?
@@ -612,7 +612,7 @@ public actor RuntimeManager {
 
     private func installDXMT(onLog: (@Sendable (String) -> Void)? = nil) async throws {
         let fm = FileManager.default
-        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("dxmt-v0.80.tar.gz")
+        let archiveDest = StrataPaths.downloadsDirectory.appendingPathComponent("dxmt-v0.81.tar.gz")
         defer { try? fm.removeItem(at: archiveDest) }
 
         onLog?("Downloading DXMT v0.80 (Direct3D 11 -> Metal)...\n")

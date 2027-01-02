@@ -89,13 +89,13 @@ jobs:
 
           ls -lh Resources/CatalogIcons/
 
-      - name: Install create-dmg and bundle DXMT v0.80 + DXVK-macOS 1.10.3
+      - name: Install create-dmg and bundle DXMT v0.81 + DXVK-macOS 1.10.3
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install create-dmg
           mkdir -p Runtime/dxmt Runtime/dxvk
 
-          echo "Downloading DXMT v0.80 (MIT, Direct3D 10/11 -> Metal)..."
-          curl -fsSL "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz" -o /tmp/dxmt.tar.gz
+          echo "Downloading DXMT v0.81 (Direct3D 10/11 -> Metal)..."
+          curl -fsSL "https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz" -o /tmp/dxmt.tar.gz
           tar -xzf /tmp/dxmt.tar.gz -C Runtime/dxmt --strip-components=1
           rm -f /tmp/dxmt.tar.gz
 

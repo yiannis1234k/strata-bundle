@@ -594,29 +594,152 @@ final class AppStore {
         }.first?.path
     }
 
-    // MARK: - 8GB Performance Mode
+    // MARK: - 8GB Performance Mode, RAM Guard & Crash Diagnostics
 
-    /// Toggles global 8GB Performance Mode across all containers (1x non-Retina scaling, 60 FPS cap,
-    /// MetalFX upscaling for games, Steam Lean Mode, and freeing other idle containers before launch).
-    func setPerformanceMode(_ enabled: Bool) async {
-        performanceModeEnabled = enabled
+    struct RunningHeavyApp: Identifiable, Equatable {
+        let pid: Int32
+        let name: String
+        let bundleID: String
+        let memoryMB: Int
+        var id: Int32 { pid }
+    }
+
+    var heavyMacApps: [RunningHeavyApp] = []
+    var activePerformanceProfile: PerformanceProfile {
+        bottles.first(where: { $0.preset == .gaming })?.settings.performanceProfile
+            ?? (performanceModeEnabled ? .ultra8GB : .balanced)
+    }
+
+    /// Scans running GUI Mac apps (browsers, Discord, Minecraft, etc.) and ranks the heaviest RAM users
+    /// so 8GB Mac users can free 2–4 GB in 1 click before launching a game (just like Silvex's Room for the Game, but faster).
+    func refreshHeavyMacApps() {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let excludedBundlePrefixes = ["com.apple.finder", "com.apple.dock", "com.apple.systemuiserver", "com.strata"]
+        let guiApps = NSWorkspace.shared.runningApplications.filter { app in
+            guard app.activationPolicy == .regular, app.processIdentifier != selfPID else { return false }
+            let bid = (app.bundleIdentifier ?? "").lowercased()
+            if excludedBundlePrefixes.contains(where: { bid.hasPrefix($0) }) { return false }
+            return true
+        }
+        guard !guiApps.isEmpty else {
+            heavyMacApps = []
+            return
+        }
+
+        // Read RSS in KB for all processes in one fast /bin/ps call
+        var rssByPID: [Int32: Int] = [:]
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
+        proc.arguments = ["-axo", "pid=,rss="]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        if (try? proc.run()) != nil {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            if let text = String(data: data, encoding: .utf8) {
+                for line in text.components(separatedBy: .newlines) {
+                    let parts = line.split(whereSeparator: { $0.isWhitespace })
+                    if parts.count >= 2, let pid = Int32(parts[0]), let kb = Int(parts[1]) {
+                        rssByPID[pid] = kb / 1024
+                    }
+                }
+            }
+        }
+
+        var found: [RunningHeavyApp] = []
+        for app in guiApps {
+            let pid = app.processIdentifier
+            let mb = rssByPID[pid] ?? 0
+            if mb >= 120 {
+                found.append(RunningHeavyApp(
+                    pid: pid,
+                    name: app.localizedName ?? "App",
+                    bundleID: app.bundleIdentifier ?? "",
+                    memoryMB: mb
+                ))
+            }
+        }
+        heavyMacApps = found.sorted { $0.memoryMB > $1.memoryMB }
+    }
+
+    func quitHeavyMacApp(_ app: RunningHeavyApp) {
+        if let running = NSRunningApplication(processIdentifier: app.pid) {
+            running.terminate()
+        }
+        heavyMacApps.removeAll { $0.pid == app.pid }
+        memory = HardwareProfiler.currentMemoryTelemetry()
+        statusBanner = "Closed \(app.name) (freed ~\(app.memoryMB) MB RAM)."
+    }
+
+    func quitAllHeavyMacApps() {
+        let totalMB = heavyMacApps.reduce(0) { $0 + $1.memoryMB }
+        let count = heavyMacApps.count
+        for app in heavyMacApps {
+            NSRunningApplication(processIdentifier: app.pid)?.terminate()
+        }
+        heavyMacApps = []
+        memory = HardwareProfiler.currentMemoryTelemetry()
+        if count > 0 {
+            statusBanner = "RAM Boost: closed \(count) heavy Mac app\(count == 1 ? "" : "s") (freed ~\(totalMB) MB)."
+        }
+    }
+
+    /// Applies a global Performance Profile (`ultra8GB`, `cool8GB`, `balanced`, `maxFPS`) across all containers.
+    func setGlobalPerformanceProfile(_ profile: PerformanceProfile) async {
+        let isLowMem = (profile == .ultra8GB || profile == .cool8GB)
+        performanceModeEnabled = isLowMem
         for var bottle in bottles {
-            bottle.settings.lowMemoryMode = enabled
-            bottle.settings.performanceProfile = enabled ? .cool8GB : .balanced
+            bottle.settings.performanceProfile = profile
+            bottle.settings.lowMemoryMode = isLowMem
             if bottle.preset == .gaming || bottle.preset == .custom {
-                bottle.settings.steamLeanMode = enabled
-                if enabled {
+                bottle.settings.steamLeanMode = isLowMem
+                if isLowMem {
                     bottle.settings.retinaMode = false
                 }
             }
             try? await bottleManager.save(bottle)
         }
         await refreshAll()
-        if enabled {
-            statusBanner = "Performance Mode ON (8GB Optimized) — 60 FPS cap, MetalFX upscaling, 1x scaling & auto RAM boost."
-        } else {
-            statusBanner = "Performance Mode OFF — switched back to Balanced quality."
+        statusBanner = "Switched all containers to \(profile.displayName)."
+    }
+
+    /// Toggles global 8GB Performance Mode across all containers.
+    func setPerformanceMode(_ enabled: Bool) async {
+        await setGlobalPerformanceProfile(enabled ? .ultra8GB : .balanced)
+    }
+
+    /// Toggles Apple's native Metal Performance HUD (live FPS / GPU ms / RAM overlay) across all containers.
+    func toggleGlobalMetalHUD() async {
+        defaultMetalHUD.toggle()
+        for var bottle in bottles {
+            bottle.settings.metalHUD = defaultMetalHUD
+            try? await bottleManager.save(bottle)
         }
+        await refreshAll()
+        statusBanner = defaultMetalHUD
+            ? "Metal FPS HUD ON — relaunch your game to see live FPS, GPU ms & RAM."
+            : "Metal FPS HUD OFF."
+    }
+
+    /// Switches a container's graphics backend (e.g., DXMT <-> DXVK) in 1 click and redeploys its DLLs.
+    func switchGraphicsBackend(for bottle: Bottle, to backend: GraphicsBackend) async {
+        var updated = bottle
+        updated.settings.graphicsBackend = backend
+        await updateBottle(updated)
+        statusBanner = "Switched \"\(bottle.name)\" to \(backend.displayName). Quit & relaunch to apply."
+    }
+
+    /// Copies the latest Unity Player.log + Wine launch log to the clipboard for instant troubleshooting.
+    func copyLatestCrashReport() async {
+        guard let target = bottles.first(where: { $0.preset == .gaming }) ?? bottles.first else {
+            statusBanner = "No container logs found yet."
+            return
+        }
+        let report = await bottleManager.collectLatestCrashReport(for: target)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report, forType: .string)
+        statusBanner = "Copied latest Unity Player.log + Wine crash log to clipboard."
     }
 
     // MARK: - App Launch, Steam Sync, Favorites, Dock Shortcuts & RAM Reclaim

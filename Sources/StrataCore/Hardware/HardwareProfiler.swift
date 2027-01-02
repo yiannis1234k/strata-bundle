@@ -133,19 +133,22 @@ public struct MacHardwareProfile: Codable, Equatable, Sendable {
             env["WINEESYNC"] = "0"
         }
 
-        let usePerfMode = lowMemoryMode || performanceProfile == .cool8GB
+        let isUltra = performanceProfile == .ultra8GB
+        let usePerfMode = lowMemoryMode || performanceProfile == .cool8GB || isUltra
+        let targetFPS = isUltra ? "45" : "60"
         if usePerfMode {
-            env["DXVK_FRAME_RATE"] = "60"
+            env["DXVK_FRAME_RATE"] = targetFPS
             env["MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS"] = "0"
+            env["MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS"] = "0"
         }
 
         switch backend {
         case .dxmt:
             // Keep DXMT_METALFX_SPATIAL_SWAPCHAIN off by default: experimental swapchain scaling crashes Unity/Unreal
-            // games on scene transitions. 8GB Performance Mode instead uses 1x scaling + 60 FPS cap + idle RAM freeing.
+            // games on scene transitions. 8GB Performance Mode instead uses 1x scaling + FPS cap + RAM Guard.
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
             if usePerfMode {
-                env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=60"
+                env["DXMT_CONFIG"] = "d3d11.preferredMaxFrameRate=\(targetFPS)"
             }
         case .dxvk:
             env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
