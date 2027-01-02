@@ -401,18 +401,36 @@ public actor BottleManager {
         }
     }
 
-    /// Copies a DLL cleanly, optionally stripping the Wine builtin PE marker, skipping writes if identical.
+    /// Copies a DLL cleanly, optionally stripping the Wine builtin PE marker.
+    /// Uses an instant `stat()` file-size fast path so repeated launches do zero redundant disk reads.
     private nonisolated static func copyDLL(from src: URL, to dst: URL, stripBuiltinMarker: Bool) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dst.path),
+           let srcSize = (try? fm.attributesOfItem(atPath: src.path)[.size] as? NSNumber)?.int64Value,
+           let dstSize = (try? fm.attributesOfItem(atPath: dst.path)[.size] as? NSNumber)?.int64Value,
+           srcSize == dstSize, srcSize > 0 {
+            if !stripBuiltinMarker {
+                return
+            }
+            // Verify builtin marker is already stripped by reading just the first 80 bytes (0x50)
+            if let handle = try? FileHandle(forReadingFrom: dst) {
+                defer { try? handle.close() }
+                let head = handle.readData(ofLength: wineBuiltinMarkerOffset + wineBuiltinSignature.count)
+                if head.count >= wineBuiltinMarkerOffset + wineBuiltinSignature.count {
+                    let slice = Array(head[wineBuiltinMarkerOffset..<(wineBuiltinMarkerOffset + wineBuiltinSignature.count)])
+                    if slice != wineBuiltinSignature {
+                        return
+                    }
+                }
+            }
+        }
         var bytes = try Data(contentsOf: src)
         if stripBuiltinMarker {
             stripWineBuiltinMarker(&bytes)
         }
-        if let existing = try? Data(contentsOf: dst), existing == bytes {
-            return
-        }
         let parent = dst.deletingLastPathComponent()
-        if !FileManager.default.fileExists(atPath: parent.path) {
-            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: parent.path) {
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         }
         try bytes.write(to: dst, options: .atomic)
     }
@@ -569,7 +587,17 @@ public actor BottleManager {
             throw BottleError.executableMissing(fileURL.path)
         }
 
-        let env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+        var env = buildEnvironment(for: bottle, hardware: hardware, runtime: status)
+        // Web/GUI installers (Firefox stub, NSIS, InnoSetup, MSI, Electron) should never hit DXMT or Windows sandboxes
+        env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=b;winemenubuilder.exe=d"
+        env["MOZ_DISABLE_CONTENT_SANDBOX"] = "1"
+        env["MOZ_DISABLE_GMP_SANDBOX"] = "1"
+        env["MOZ_DISABLE_RDD_SANDBOX"] = "1"
+        env["MOZ_DISABLE_GPU_SANDBOX"] = "1"
+        env["MOZ_DISABLE_NPAPI_SANDBOX"] = "1"
+        env["MOZ_WEBRENDER"] = "0"
+        installMacOSCertificates(in: bottle)
+
         let isMSI = fileURL.pathExtension.lowercased() == "msi"
         let wineArgs = isMSI
             ? ["msiexec", "/i", fileURL.path] + arguments
@@ -717,8 +745,11 @@ public actor BottleManager {
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else if isEpic {
             let epicBinDir = exeURL.deletingLastPathComponent()
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v31")
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v32")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
+                if updatedBottle.settings.syncMode != .none {
+                    updatedBottle.settings.syncMode = .none
+                }
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
                         executableURL: server,
@@ -726,21 +757,29 @@ public actor BottleManager {
                         environment: env
                     )
                 }
+                env["WINEMSYNC"] = "0"
+                env["WINEESYNC"] = "0"
                 clearLauncherWebCaches(in: updatedBottle)
                 installMacOSCertificates(in: updatedBottle)
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v31".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v32".write(to: regMarker, atomically: true, encoding: .utf8)
             }
+
+            // Apply any pending Epic SelfUpdateStaging update cleanly so Epic stops looping "Restart to Update"
+            applyStagedEpicSelfUpdate(in: updatedBottle)
+            ensureEpicWritablePermissions(in: updatedBottle)
 
             // Deploy app-local DXVK-macOS right next to EpicGamesLauncher.exe & EpicWebHelper.exe (fixes Epic black window!)
             let isWin32 = epicBinDir.lastPathComponent.lowercased() == "win32"
             deployAppLocalDXVK(into: [epicBinDir], is32Bit: isWin32)
 
             var epicFlags = app.arguments.filter { $0.lowercased() != "-opengl" }
-            if !epicFlags.contains(where: { $0.caseInsensitiveCompare("-SkipBuildPatchPrereq") == .orderedSame }) {
-                epicFlags.append("-SkipBuildPatchPrereq")
+            for requiredFlag in ["-SkipBuildPatchPrereq", "-http=wininet"] {
+                if !epicFlags.contains(where: { $0.caseInsensitiveCompare(requiredFlag) == .orderedSame }) {
+                    epicFlags.append(requiredFlag)
+                }
             }
             if updatedBottle.settings.useVirtualDesktop {
                 let desktop = virtualDesktopSize ?? "1440x900"
@@ -755,24 +794,49 @@ public actor BottleManager {
             env["DXVK_ASYNC"] = "1"
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else {
-            // Regular Windows app or direct-launched Steam game
-            try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-            args = [exeURL.path] + app.arguments
+            // Regular Windows app, web-downloaded browser/Electron app, or direct-launched Steam game
+            let lowerName = lowerExe
+            let isGeckoBrowser = ["firefox.exe", "librewolf.exe", "waterfox.exe", "thunderbird.exe", "zen.exe"].contains(lowerName)
+            let isChromiumOrElectron = ["chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "discord.exe", "code.exe", "slack.exe", "notion.exe", "spotify.exe", "zoom.exe"].contains(lowerName)
 
-            if let appID = app.steamAppID {
-                env["SteamAppId"] = "\(appID)"
-                env["SteamGameId"] = "\(appID)"
-            }
-
-            switch updatedBottle.settings.graphicsBackend {
-            case .dxmt:
-                env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;d3d12,d3d9=b;winemenubuilder.exe=d"
-            case .dxvk:
-                env["WINEDLLOVERRIDES"] = "d3d11,d3d10core=n,b;d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
-            case .d3dMetalUserSupplied:
-                env["WINEDLLOVERRIDES"] = "d3d11,d3d12,dxgi=n,b;d3d9,d3d10core=b;winemenubuilder.exe=d"
-            case .wineD3D:
+            if isGeckoBrowser {
+                // Firefox/Gecko sandboxes & WebRender crash under Wine — disable sandboxes & use safe WineD3D
+                env["MOZ_DISABLE_CONTENT_SANDBOX"] = "1"
+                env["MOZ_DISABLE_GMP_SANDBOX"] = "1"
+                env["MOZ_DISABLE_RDD_SANDBOX"] = "1"
+                env["MOZ_DISABLE_GPU_SANDBOX"] = "1"
+                env["MOZ_DISABLE_NPAPI_SANDBOX"] = "1"
+                env["MOZ_WEBRENDER"] = "0"
+                env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
                 env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+                args = [exeURL.path] + app.arguments
+            } else if isChromiumOrElectron {
+                env["DXMT_METALFX_SPATIAL_SWAPCHAIN"] = "0"
+                env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+                var appArgs = app.arguments
+                for flag in ["--no-sandbox", "--disable-gpu-sandbox"] where !appArgs.contains(flag) {
+                    appArgs.append(flag)
+                }
+                args = [exeURL.path] + appArgs
+            } else {
+                try? deployGraphicsBackend(for: updatedBottle, runtime: status)
+                args = [exeURL.path] + app.arguments
+
+                if let appID = app.steamAppID {
+                    env["SteamAppId"] = "\(appID)"
+                    env["SteamGameId"] = "\(appID)"
+                }
+
+                switch updatedBottle.settings.graphicsBackend {
+                case .dxmt:
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;d3d12,d3d9=b;winemenubuilder.exe=d"
+                case .dxvk:
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core=n,b;d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+                case .d3dMetalUserSupplied:
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d12,dxgi=n,b;d3d9,d3d10core=b;winemenubuilder.exe=d"
+                case .wineD3D:
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,d3d12,d3d9,dxgi=b;winemenubuilder.exe=d"
+                }
             }
         }
 
@@ -904,6 +968,9 @@ public actor BottleManager {
                 steamDir
             ])
         }
+
+        applyStagedEpicSelfUpdate(in: bottle)
+        ensureEpicWritablePermissions(in: bottle)
 
         let epicDirs = [
             bottle.driveCURL.appendingPathComponent("Program Files/Epic Games/Launcher/Portal/Binaries/Win64", isDirectory: true),
@@ -1132,13 +1199,92 @@ public actor BottleManager {
         }
     }
 
-    /// Captures relative paths of `.exe` files inside `Program Files` and `Program Files (x86)`
+    /// Applies any staged Epic Games Launcher self-update (`SelfUpdateStaging/Install`) directly into `Launcher/`
+    /// so Epic doesn't get stuck in an infinite "Restart to Update" loop under Wine.
+    private func applyStagedEpicSelfUpdate(in bottle: Bottle) {
+        let fm = FileManager.default
+        let epicRoots = [
+            bottle.driveCURL.appendingPathComponent("Program Files/Epic Games", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Epic Games", isDirectory: true)
+        ]
+
+        for epicRoot in epicRoots where fm.fileExists(atPath: epicRoot.path) {
+            let stagingRoot = epicRoot.appendingPathComponent("SelfUpdateStaging", isDirectory: true)
+            let installDir = stagingRoot.appendingPathComponent("Install", isDirectory: true)
+            let launcherDir = epicRoot.appendingPathComponent("Launcher", isDirectory: true)
+
+            guard fm.fileExists(atPath: installDir.path) else { continue }
+            mergeDirectoryContents(from: installDir, into: launcherDir)
+            try? fm.removeItem(at: stagingRoot)
+        }
+    }
+
+    private func mergeDirectoryContents(from srcDir: URL, into dstDir: URL) {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: dstDir.path) {
+            try? fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        }
+        guard let items = try? fm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: [.isDirectoryKey]) else {
+            return
+        }
+        for item in items {
+            let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            let target = dstDir.appendingPathComponent(item.lastPathComponent, isDirectory: isDir)
+            if isDir {
+                mergeDirectoryContents(from: item, into: target)
+            } else {
+                if fm.fileExists(atPath: target.path) {
+                    try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+                    try? fm.removeItem(at: target)
+                }
+                try? fm.copyItem(at: item, to: target)
+            }
+        }
+    }
+
+    /// Ensures Epic Games installation and AppData folders are writable so self-updates, manifests, and online auth succeed.
+    private func ensureEpicWritablePermissions(in bottle: Bottle) {
+        let fm = FileManager.default
+        let targets = [
+            bottle.driveCURL.appendingPathComponent("Program Files/Epic Games", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)/Epic Games", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("users/\(NSUserName())/AppData/Local/EpicGamesLauncher", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("users/crossover/AppData/Local/EpicGamesLauncher", isDirectory: true)
+        ]
+
+        for root in targets where fm.fileExists(atPath: root.path) {
+            if !fm.isWritableFile(atPath: root.path) {
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            }
+            guard let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: []
+            ) else { continue }
+            for case let url as URL in enumerator {
+                if !fm.isWritableFile(atPath: url.path) {
+                    let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                    try? fm.setAttributes([.posixPermissions: isDir ? 0o755 : 0o644], ofItemAtPath: url.path)
+                }
+            }
+        }
+    }
+
+    /// Captures relative paths of `.exe` files inside `Program Files`, `Program Files (x86)`, and `AppData/Local/Programs`
     /// so Strata can detect newly installed Windows apps after a user runs an `.exe`/`.msi` setup.
     public func snapshotProgramExecutables(in bottle: Bottle) -> Set<String> {
         let fm = FileManager.default
         let roots = [
             bottle.driveCURL.appendingPathComponent("Program Files", isDirectory: true),
-            bottle.driveCURL.appendingPathComponent("Program Files (x86)", isDirectory: true)
+            bottle.driveCURL.appendingPathComponent("Program Files (x86)", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("users/\(NSUserName())/AppData/Local/Programs", isDirectory: true),
+            bottle.driveCURL.appendingPathComponent("users/crossover/AppData/Local/Programs", isDirectory: true)
+        ]
+        let skipTokens = [
+            "unins", "setup", "crash", "updater", "maintenanceservice",
+            "default-browser-agent", "pingsender", "plugin-container",
+            "notification_helper", "elevation_service", "chrmstp", "minidump",
+            "redist", "vcredist", "dxsetup", "helper", "reporter", "broker"
         ]
         var found: Set<String> = []
         let driveCPath = bottle.driveCURL.standardizedFileURL.path + "/"
@@ -1153,7 +1299,7 @@ public actor BottleManager {
             for case let fileURL as URL in enumerator {
                 guard fileURL.pathExtension.lowercased() == "exe" else { continue }
                 let name = fileURL.lastPathComponent.lowercased()
-                if name.contains("unins") || name.contains("setup") || name.contains("crash") || name.contains("updater") {
+                if skipTokens.contains(where: { name.contains($0) }) {
                     continue
                 }
                 let full = fileURL.standardizedFileURL.path

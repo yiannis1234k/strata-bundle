@@ -490,9 +490,28 @@ final class AppStore {
             )
 
             let afterExes = await bottleManager.snapshotProgramExecutables(in: bottle)
-            let newExes = afterExes.subtracting(beforeExes).sorted()
+            let newExes = Array(afterExes.subtracting(beforeExes))
 
-            if let primaryExe = newExes.first(where: { $0.localizedCaseInsensitiveContains(appDisplayName) }) ?? newExes.first {
+            var resolvedPrimaryExe: String? = selectPrimaryExecutable(from: newExes, appDisplayName: appDisplayName, in: bottle)
+
+            // If no files were installed into Program Files, treat standalone .exe files as portable apps
+            if resolvedPrimaryExe == nil && fileURL.pathExtension.lowercased() == "exe" {
+                let safeFolder = appDisplayName
+                    .replacingOccurrences(of: "[^A-Za-z0-9 ._\\-]", with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let folderName = safeFolder.isEmpty ? "PortableApp" : safeFolder
+                let destDir = bottle.driveCURL.appendingPathComponent("Program Files/\(folderName)", isDirectory: true)
+                let destExe = destDir.appendingPathComponent(fileURL.lastPathComponent)
+                try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+                if FileManager.default.fileExists(atPath: destExe.path) {
+                    try? FileManager.default.removeItem(at: destExe)
+                }
+                if (try? FileManager.default.copyItem(at: fileURL, to: destExe)) != nil {
+                    resolvedPrimaryExe = "Program Files/\(folderName)/\(fileURL.lastPathComponent)"
+                }
+            }
+
+            if let primaryExe = resolvedPrimaryExe {
                 var updated = bottle
                 var newApp = WindowsApp(
                     name: appDisplayName,
@@ -518,6 +537,45 @@ final class AppStore {
             activeTask = nil
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func selectPrimaryExecutable(from candidates: [String], appDisplayName: String, in bottle: Bottle) -> String? {
+        guard !candidates.isEmpty else { return nil }
+        let noiseWords: Set<String> = [
+            "installer", "install", "setup", "x64", "x86", "win64", "win32",
+            "portable", "online", "offline", "stub", "exe", "msi", "latest"
+        ]
+        let tokens = appDisplayName
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 && !noiseWords.contains($0) }
+
+        let fm = FileManager.default
+        let scored = candidates.map { relPath -> (path: String, matchScore: Int, depth: Int, size: Int64) in
+            let url = bottle.driveCURL.appendingPathComponent(relPath)
+            let filename = url.lastPathComponent.lowercased()
+            let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+            let lowerRel = relPath.lowercased()
+
+            var score = 0
+            if tokens.contains(stem) {
+                score = 3
+            } else if tokens.contains(where: { filename.contains($0) }) {
+                score = 2
+            } else if tokens.contains(where: { lowerRel.contains($0) }) {
+                score = 1
+            }
+
+            let depth = relPath.components(separatedBy: "/").count
+            let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+            return (relPath, score, depth, size)
+        }
+
+        return scored.sorted { lhs, rhs in
+            if lhs.matchScore != rhs.matchScore { return lhs.matchScore > rhs.matchScore }
+            if lhs.depth != rhs.depth { return lhs.depth < rhs.depth }
+            return lhs.size > rhs.size
+        }.first?.path
     }
 
     // MARK: - App Launch, Steam Sync, Favorites, Dock Shortcuts & RAM Reclaim

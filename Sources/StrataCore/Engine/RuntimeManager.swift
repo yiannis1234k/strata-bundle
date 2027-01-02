@@ -161,6 +161,15 @@ public actor RuntimeManager {
             }
 
             // Execute `wine --version` to guarantee dyld & Rosetta can actually run this binary on this Mac
+            if !forceRefresh, let cached = cachedStatus, cached.wineBinaryURL == pickedWine, let cachedVer = cached.wineVersion {
+                foundWine = pickedWine
+                foundServer = server
+                wineVersion = cachedVer
+                foundVerifiedEngine = candidate.requireStamp || candidate.url.path.contains("Strata.app") || candidate.url.path.contains("Wine Crossover.app")
+                foundSupportsMSync = hasMSync
+                break
+            }
+
             let probeEnv = Self.probeEnvironment(forWineRoot: candidate.url)
             if let result = try? await runner.run(executableURL: pickedWine, arguments: ["--version"], environment: probeEnv),
                result.succeeded {

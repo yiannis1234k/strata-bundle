@@ -194,6 +194,10 @@ public actor CatalogService {
         var settings = BottleSettings.recommended(for: recipe.recommendedPreset, hardware: hardware)
         settings.graphicsBackend = recipe.recommendedBackend
         settings.windowsVersion = recipe.recommendedWindowsVersion
+        if recipe.id == "epic-games" {
+            // Epic Online Services & self-updater can deadlock under MSync on macOS Wine
+            settings.syncMode = .none
+        }
 
         // Start verified fast multi-stream download in parallel while Wine initializes the container
         async let installerDownloadTask: URL? = {
