@@ -289,7 +289,7 @@ public actor BottleManager {
             "d3d11"="native,builtin"
             "d3d10core"="native,builtin"
             "dxgi"="native,builtin"
-            "d3d12"=""
+            "d3d12"="builtin"
             "nvapi64"=""
             "nvngx"=""
             "gameoverlayrenderer64"=""
@@ -300,7 +300,7 @@ public actor BottleManager {
             "d3d10core"="native,builtin"
             "d3d11"="native,builtin"
             "dxgi"="builtin"
-            "d3d12"=""
+            "d3d12"="builtin"
             "nvapi64"=""
             "nvngx"=""
             "gameoverlayrenderer64"=""
@@ -728,8 +728,8 @@ public actor BottleManager {
         if isSteam {
             let steamDir = exeURL.deletingLastPathComponent()
 
-            // One-time v3.5 migration: sync DXMT v0.81 + disable Steam Overlay/NVAPI/D3D12 under DXMT
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v35")
+            // One-time v3.6 migration: restore d3d12=builtin so Unity 6000.3.6f1 delay-load falls back cleanly to DX11/DXMT
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v36")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if let server = status.wineServerURL {
                     _ = try? await runner.run(
@@ -744,7 +744,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v35".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v36".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Always ensure fast HTTP/1.1 download config + original webhelper + synced DXMT/winemetal.so + app-local DXVK-macOS
@@ -781,7 +781,7 @@ public actor BottleManager {
             env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
         } else if isEpic {
             let epicBinDir = exeURL.deletingLastPathComponent()
-            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v35")
+            let regMarker = updatedBottle.directoryURL.appendingPathComponent(".strata-reg-v36")
             if !FileManager.default.fileExists(atPath: regMarker.path) {
                 if updatedBottle.settings.syncMode != .none {
                     updatedBottle.settings.syncMode = .none
@@ -800,7 +800,7 @@ public actor BottleManager {
                 installMacOSFonts(in: updatedBottle)
                 try? await applyRegistryConfiguration(for: updatedBottle, hardware: hardware, runtime: status)
                 try? deployGraphicsBackend(for: updatedBottle, runtime: status)
-                try? "v35".write(to: regMarker, atomically: true, encoding: .utf8)
+                try? "v36".write(to: regMarker, atomically: true, encoding: .utf8)
             }
 
             // Apply any pending Epic SelfUpdateStaging update cleanly so Epic stops looping "Restart to Update"
@@ -874,9 +874,10 @@ public actor BottleManager {
 
                 switch updatedBottle.settings.graphicsBackend {
                 case .dxmt:
-                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;d3d9=b;d3d12,gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx,winemenubuilder.exe=d"
+                    // Keep d3d12=b (builtin) so Unity 6000.3.6f1's d3d12.dll delay-load fails gracefully to DX11 instead of throwing 0xc06d007e
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core,dxgi=n,b;d3d12,d3d9=b;gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx,winemenubuilder.exe=d"
                 case .dxvk:
-                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core=n,b;d3d9,dxgi=b;d3d12,gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx,winemenubuilder.exe=d"
+                    env["WINEDLLOVERRIDES"] = "d3d11,d3d10core=n,b;d3d12,d3d9,dxgi=b;gameoverlayrenderer64,gameoverlayrenderer,nvapi64,nvngx,winemenubuilder.exe=d"
                 case .d3dMetalUserSupplied:
                     env["WINEDLLOVERRIDES"] = "d3d11,d3d12,dxgi=n,b;d3d9,d3d10core=b;gameoverlayrenderer64,gameoverlayrenderer,winemenubuilder.exe=d"
                 case .wineD3D:
